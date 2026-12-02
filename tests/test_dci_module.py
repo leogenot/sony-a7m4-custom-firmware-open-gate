@@ -104,3 +104,137 @@ def test_another_appfw_is_refused(stock):
         with pytest.raises(ToolError) as error:
             sites(*changed)
         assert error.value.code == "DCI_INPUT"
+
+
+# --- Host simulation: dci.c over stock 6.02 bytes in fake memory (tests/native/dci_emu.c) --------------------------
+
+import os
+import shutil
+
+EMU_SRC = ROOT / "tests/native/dci_emu.c"
+CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang")
+BASE = 0x5500000000
+WINDOWS = ((0x4007AF0, ROW), (0x4069270, 6 * ROW), (0x597BA50, LEAF))   # every record a site lives in
+MODE_TXT = "X:/pilot/modules/open_gate/mode.txt"
+OK = ("result=ok: XAVC S-I DCI 4K shown in File Format, with 30p, 25p, 24p (29.97p, 23.98p) in its Rec Frame Rate; "
+      "Sony's own checks still decide what is available")
+
+
+@pytest.fixture(scope="module")
+def emu(tmp_path_factory):
+    if not CC:
+        pytest.skip("no C compiler")
+    out = tmp_path_factory.mktemp("dci_emu") / "emu"
+    done = subprocess.run([CC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                           "-fno-sanitize-recover=all", "-I", str(ROOT / "native/card-loader"), "-I", str(MODULE_DIR),
+                           str(EMU_SRC), "-o", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return out
+
+
+@pytest.fixture(scope="module")
+def seeds(stock):
+    """The records as the running camera holds them (relocated pointers = load base + addend), from stock 6.02."""
+    appfw, v013 = stock
+    elf = _Elf(appfw)
+    relocs = elf.relocations()
+    lines = []
+    for va, n in WINDOWS:
+        data = bytearray(elf.read(va, n))
+        for at in range(va, va + n - 7):
+            if at in relocs and relocs[at][0] == 1027:
+                struct.pack_into("<Q", data, at - va, BASE + relocs[at][1])
+        lines.append(f"appfw {va:#x} {data.hex()}")
+    return lines, sites(appfw, v013)
+
+
+def _run(emu, lines, commands):
+    done = subprocess.run([str(emu)], input="\n".join([*lines, *commands]) + "\n", capture_output=True, text=True,
+                          timeout=60)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    out = {"log": [], "order": [], "patches": [], "diffs": {}, "fuse": []}
+    for line in done.stdout.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind == "log":
+            out["log"].append(rest)
+        elif kind == "fuse":
+            out["fuse"].append(rest)
+            out["order"].append(rest)
+        elif kind == "p":
+            va, old, new = rest.split()
+            out["patches"].append((int(va, 16), old, new))
+            out["order"].append("p")
+        elif kind == "d":
+            va, byte = rest.split()
+            out["diffs"][int(va, 16)] = int(byte, 16)
+        elif kind == "FAIL":
+            pytest.fail(line)
+    return out
+
+
+def test_emu_init_writes_exactly_the_flags_in_order_inside_the_fuse(emu, seeds):
+    """Check 3: over stock 6.02 bytes, every flag 0 -> 1 in alpha-dci's order, the fuse armed before the first write
+    and cleared after the last, and no other byte changed."""
+    lines, found = seeds
+    out = _run(emu, lines, ["init"])
+    assert out["log"] == [OK]
+    assert out["patches"] == [(s.va, "0000", "0100") for s in found]
+    assert out["order"] == ["armed", *["p"] * len(found), "clear"]
+    assert out["diffs"] == {s.va: 1 for s in found}
+
+
+def _refused(out, why):
+    assert len(out["log"]) == 1 and out["log"][0].startswith("result=refused: " + why), out["log"]
+    assert out["patches"] == [] and out["diffs"] == {} and out["fuse"] == []
+
+
+@pytest.mark.parametrize("which", ["first record's head", "a middle flag", "the leaf's title"])
+def test_emu_one_foreign_byte_means_zero_patches(emu, seeds, which):
+    lines, found = seeds
+    va = {"first record's head": found[0].record + 8, "a middle flag": found[3].va,
+          "the leaf's title": found[-1].record}[which]
+    window = next(i for i, (lo, n) in enumerate(WINDOWS) if lo <= va < lo + n)
+    lo, hexdata = lines[window].split()[1:]
+    data = bytearray.fromhex(hexdata)
+    data[va - int(lo, 16)] ^= 0x04
+    tampered = [*lines[:window], f"appfw {lo} {data.hex()}", *lines[window + 1:]]
+    reported = va if which == "a middle flag" else next(s.record for s in found if s.record <= va < s.record + HEAD)
+    _refused(_run(emu, tampered, ["init"]), f"appFw.so {reported:#x} does not hold its stock 6.02 bytes")
+
+
+def test_emu_an_armed_fuse_at_start_means_nothing_runs(emu, seeds):
+    _refused(_run(emu, seeds[0], ["fuse armed", "init"]), "the last change didn't finish (fuse armed); delete "
+                                                           "pilot/modules/dci/fuse to retry")
+
+
+@pytest.mark.parametrize("text,mode", [("4k", "4k"), (" 5.7k\\r\\n", "5.7k"), ("4k" + " " * 12 + "\\n", "4k"),
+                                       ("5.7k" + " " * 10 + "\\n", "5.7k")])
+def test_emu_open_gate_on_means_zero_patches(emu, seeds, text, mode):
+    """mode.txt as open gate reads it, including menu.so's 15-byte padded values."""
+    _refused(_run(emu, seeds[0], [f"file {MODE_TXT} {text}", "init"]),
+             f"open gate is on (open_gate/mode.txt reads {mode}) and rewrites the 4K presets; DCI stays hidden; "
+             "nothing written")
+
+
+@pytest.mark.parametrize("text", [None, "off", "off" + " " * 11 + "\\n", "4K", "garbage", "5.7kx",
+                                  "4k" + " " * 13 + "\\n"])
+def test_emu_open_gate_off_lets_dci_through(emu, seeds, text):
+    """Absent, off, anything else, or over 15 bytes (open gate's read fails, so it is off): the flags are set."""
+    start = [] if text is None else [f"file {MODE_TXT} {text}"]
+    out = _run(emu, seeds[0], [*start, "init"])
+    assert out["log"] == [OK] and len(out["patches"]) == len(seeds[1])
+
+
+@pytest.mark.parametrize("name", ["Fsys_Open", "pf2_inerrnum"])
+def test_emu_no_way_to_read_mode_txt_means_zero_patches(emu, seeds, name):
+    _refused(_run(emu, seeds[0], [f"nosym {name}", "init"]),
+             f"{name} is not exported, so open gate's mode.txt can't be read; nothing written")
+
+
+def test_emu_a_failed_write_puts_back_what_was_written(emu, seeds):
+    lines, found = seeds
+    out = _run(emu, lines, ["failpatch 4", "init"])
+    written = [(s.va, "0000", "0100") for s in found[:3]]
+    assert out["patches"] == [*written, *((va, new, old) for va, old, new in reversed(written))]
+    assert out["log"] == [f"result=failed: the write at appFw.so {found[3].va:#x} failed; the flags written are put back"]
+    assert out["diffs"] == {} and out["order"][0] == "armed" and out["order"][-1] == "clear"
