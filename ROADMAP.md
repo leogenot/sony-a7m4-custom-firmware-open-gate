@@ -20,6 +20,7 @@ research behind them is in [sony-a7iv-feature-research](https://github.com/leoge
 | XAVC S-I DCI 4K in File Format, Rec Frame Rate 24p/30p (NTSC), 25p (PAL) | [`alpha-dci-0.1`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/releases/tag/alpha-dci-0.1) | Whether unhiding Sony's DCI item (42) and options (141, 202–207) in the menu lookups is enough, and whether the pipeline records 4096x2160 |
 | Open gate in File Format ("4K 3:2 Open Gate", "5.7K 3:2 Open Gate"), Rec Frame Rate limited to 24p / 25p | [`alpha-formats-0.1`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/releases/tag/alpha-formats-0.1) | Whether the reused File Format rows show and whether applying open gate during the format change works on movie |
 | 1080p 3:2 open gate (1920x1280) and HD 60p: read-only probe | [`alpha-hd-probe-0.1`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/releases/tag/alpha-hd-probe-0.1) | Which sensor readout HD 24/30/60p uses: route A (the 4K readout, scaled) or route B (binned, new sensor work) |
+| Card loader (Pilot-style) M1: stock 6.02 + a start-up hook in `appFw.so`, resident `/usr/lib/pilot.so`, a test module and a start-up/warm-boot probe ([`methods/15-card-loader`](methods/15-card-loader/README.en.md), built and tested on a Mac; not yet released) | — | Whether `DT_INIT` runs the island on every power-on, the test module's line appears, `disable`/no-card behave as stock, and the cold vs warm start times (10 each) |
 
 ## Candidates
 
