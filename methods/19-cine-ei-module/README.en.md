@@ -18,6 +18,49 @@ monitor and recorded in metadata only, with LUT monitoring, as on the FX3 and FX
   Log Shooting menu permissions and the valid Cine EI pairs (`src/a6700_cine_ei_ram.c`). The a6700 already has
   Flexible ISO natively; the A7 IV doesn't, so more gates are expected here.
 
+## Map (stock 6.02, checked on the Mac; in progress)
+
+`tests/test_cine_ei_map.py` checks each fact marked *pinned* against stock 6.02's `appFw.so` (sha256 `1e1b9202…`).
+Wildcard's sites were read from its a6700 2.00 sources (`src/a6700_cine_ei_patch_spec.h`, `src/a6700_cine_ei_ram.c`);
+none of its addresses is reused here.
+
+**A7 IV parameter ids** (*pinned*, from the generated `PRM_*` name-pointer array at `0x575dfe0`):
+
+| a6700 2.00 | A7 IV 6.02 | Name |
+| --- | --- | --- |
+| `0x467` | `0x3a3` | `PRM_setting_log_shooting` |
+| `0x506` | `0x3a9` | `PRM_setting_base_sensitivity` (Base ISO) |
+| `0x507` | `0xb45` | `PRM_setting_base_iso_switch_ei` |
+| `0x508`..`0x50a` | `0xb42`..`0xb44` | `PRM_setting_exposure_index_base_iso_auto`/`low`/`high` |
+| — | `0x3ab` | `PRM_HAITA_FEATURE_MANAGER_model_diff_setting_log_shooting` (the rule that omits `LS`) |
+| — | `0x3aa` | `PRM_HAITA_FEATURE_MANAGER_menu_item_setting_base_sensitivity_general_shooting_mode` |
+
+`PRM_FEATURE_MANAGER_menu_item` (getter `0x183ee0c`, table `0x37b7be8`) gives each product class its own menu
+catalogue: `LS` is catalogue 0, `LAX` 1, `ALCIN_UUD` 2 (*pinned*). The Log Shooting code, the EI sequences and the Cine
+EI base-ISO icons ship in 6.02 (*pinned*: `set_log_shooting`, `FUNC_exposure_index_base_iso_low_next_seq`,
+`No1148_CineEIBaseISO`).
+
+**Wildcard's steps and the A7 IV counterpart:**
+
+| Wildcard step (a6700 2.00) | What it gates | Kind | A7 IV 6.02 counterpart |
+| --- | --- | --- | --- |
+| Step 0 `step0_disp` (1 byte, 0→1) | a display flag; its reader is not named in Wildcard's sources | data | not found yet |
+| Layer 1 `l1_0506`..`l1_050a` (5 bytes, 0→1, stride 8) | support seeds for Base ISO, Switch EI, EI Auto/Low/High, copied into a live support map at boot | data | ids known (above); seed table not found yet. Two pid-keyed tables that hold `0xb42`..`0xb44` (`0x4ad5378`, `0x4ae3f50`) hold non-zero values for them, so neither is the 0-valued seed |
+| Layer 2 `l2_quick`, `l2_cine_ei` (2 bytes, 0→1) | value support for Log Shooting values 2 (Cine EI Quick) and 3 (Cine EI) | data | id `0x3a3`; table not found yet |
+| Layer 5 / 5c `l5_*`, `l5c_*` (7 leaf + 51 row bytes, 0→1) | per-product menu permission bytes on the Log Shooting, Base ISO, Switch EI and EI Auto/Low/High leaves and their rows | data | same mechanism as method 17's map (`LS` column: leaf +0x52, row +0x6a); these leaves not found yet. `LS` has its own catalogue 0, so the leaves may not be reachable from it at all |
+| `def_*` (6 bytes) | compiled defaults for Base ISO, Switch EI, EI Auto/Low/High and the HIGH base ISO, set to FX30-valid values | data | not found yet; the values are a product call (which base ISOs) |
+| Step 2 (58 counter/flag pairs, decrement by 1) | the exclusion manager's live state from the HAITA rules, counted at boot | runtime state | the A7 IV gate is the HAITA rule `0x3ab` (omits `LS`). Its rule rows are not decoded yet. If they are data and `cine_ei.so` runs before the exclusion manager counts them, editing the rule replaces Wildcard's counter surgery; neither is verified |
+| Layer 3 PRM `0x2bd` (read only) | a per-product handler pointer (LAX's handler checked, never written) | data (pointer) | not found yet; Wildcard leaves it unwritten |
+| Step 3 (`.bss` HIGH base ISO anchor 26→19) | the HIGH base ISO value (12800 → 2500) | runtime state | out of scope: sensor base-ISO behaviour |
+| Step 4 `step4_title_*` (4 instructions) | menu titles: loads replaced by constants | code | not patched (decision: no code patches) |
+| Step 5 `step5_1575_*`, `step5_set2500` (3 instructions + 20 bytes) | the HIGH base ISO forced to 2500 | code | not patched; out of scope (base ISO) |
+| Step 6 `step6_iso_dial` (1 branch target) | the ISO dial's handler | code | not patched |
+| Steps 7–8 | skipped by Wildcard (experimental) | — | — |
+
+**Not established yet:** where the HAITA rule `0x3ab` keeps its rows and whether they are data; whether the Log
+Shooting leaves are in `LS`'s catalogue; when `cine_ei.so` runs relative to the exclusion manager's boot count. Until
+these are known no data-only patch set can be built, so `cine_ei.so` does not exist yet.
+
 ## Questions for its planning round
 
 - Which gates the A7 IV needs lifted: the product-class rule, menu permissions, ISO pairs, and whether the sensor
