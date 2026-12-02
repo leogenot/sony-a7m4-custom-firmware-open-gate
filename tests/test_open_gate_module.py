@@ -201,16 +201,18 @@ def _simulate(emu, module, stock, family, extra):
     done = subprocess.run([str(emu)], input="\n".join([*lines, *extra, "run"]) + "\n", capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
-    out = {"log": [], "writes": [], "diffs": {}, "calls": None, "records": None, "fuse": []}
+    out = {"log": [], "writes": [], "diffs": {}, "calls": None, "records": None, "fuse": [], "order": []}
     for line in done.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "log":
             out["log"].append(rest)
         elif kind == "fuse":
             out["fuse"].append(rest)
+            out["order"].append(rest)                    # fuse states and writes, in the order they happened
         elif kind == "w":
             space, addr, n = rest.split()
             out["writes"].append((space, int(addr, 16), int(n)))
+            out["order"].append("w")
         elif kind == "d":
             space, addr, byte = rest.split()
             out["diffs"][(space, int(addr, 16))] = int(byte, 16)
@@ -294,7 +296,9 @@ def test_emu_foreign_bytes_that_turn_stock_later_still_apply(emu, module, stock)
 def test_emu_the_module_fuse_brackets_every_write_and_ends_clear(emu, module, stock):
     out = _simulate(emu, module, stock, Family.NTSC, ["mode 5.7k"])
     assert out["log"][-1] == "result=ok mode=5.7k tries=1"
-    assert out["fuse"] == ["armed", "clear"]
+    assert out["fuse"] == ["armed", "clear"] and out["writes"]
+    order = out["order"]                                 # armed before the first write, clear after the last
+    assert order[0] == "armed" and order[-1] == "clear" and set(order[1:-1]) == {"w"}
 
 
 def test_emu_an_armed_fuse_from_a_crashed_apply_means_nothing_runs(emu, module, stock):
