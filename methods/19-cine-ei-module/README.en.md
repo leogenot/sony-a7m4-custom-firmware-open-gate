@@ -57,9 +57,32 @@ EI base-ISO icons ship in 6.02 (*pinned*: `set_log_shooting`, `FUNC_exposure_ind
 | Step 6 `step6_iso_dial` (1 branch target) | the ISO dial's handler | code | not patched |
 | Steps 7–8 | skipped by Wildcard (experimental) | — | — |
 
-**Not established yet:** where the HAITA rule `0x3ab` keeps its rows and whether they are data; whether the Log
-Shooting leaves are in `LS`'s catalogue; when `cine_ei.so` runs relative to the exclusion manager's boot count. Until
-these are known no data-only patch set can be built, so `cine_ei.so` does not exist yet.
+**Rule `0x3ab` (part 2).** A 16-byte-stride table at `0x5164e60` (a relocated pointer and two u32 ids per record)
+holds `0x3ab` next to `0x3a3` (`PRM_setting_log_shooting`) at `0x5164e98`, between the relocated pointers `0x5ab9df8`
+(`0x5164e90`) and `0x5ab9e20` (`0x5164ea0`) (*pinned*). Its neighbours pair a `FUNC_*`/HAITA id with a HAITA rule, so
+the record layout, and which pointer is `0x3ab`'s rule body, are not settled. `0x5ab9df8` points to two pointer +
+count arrays (`0x51c7a10`, `0x51d9720`): data in the file, so the rows themselves could be edited in RAM.
+
+**Timing (part 2).** The A7 IV runs the same `exclusion/exclusion_manager.cpp` (`init()`, `set_inh_status()`,
+`notify_inh_status()`; *pinned*) that Wildcard works around on the a6700. Wildcard's notes
+(`a6700_cine_ei_ram.c:6, 273-274, 285-288`) say the model-difference rules are counted into that manager **at boot**
+(a +1 per excluded pair), that injecting a rule mid-boot without those increments underflows
+`exclusion_manager.cpp:1599`, and so it never writes the model-difference rule (its Layer 3) and instead decrements
+58 live counters and clears their flags. Its Layer 1/2 support flags are likewise found in live `unordered_map` nodes
+on the heap (`umap_find_node`), not in the file. If the A7 IV behaves the same, a module that runs after the card
+mounts cannot lift rule `0x3ab` by editing its rows; it would have to edit the exclusion manager's live counters,
+which are runtime state (no stock bytes to check). Not verified on the A7 IV: `exclusion_manager::init()` was not
+disassembled.
+
+**Menu leaves (part 2, not pinned).** A structural scan (a relocated row pointer at leaf +0x58, the row count at
++0x54, rows of stride `0x80` whose +0x38 equals the leaf's +0x64, row id at +0 = +4) finds 878 leaves in stock 6.02.
+None has 18 rows (the a6700's EI Auto item has 18). The Log Shooting, Base ISO, Switch EI and EI leaves are not
+identified: the leaf's +0x64 id is not a `PRM_*` id, and titles are text ids only.
+
+**Not established yet:** the layout of the `0x5164e60` table and the rows of rule `0x3ab`; which leaves are Log
+Shooting's, Base ISO's and the EI items'; whether the A7 IV's exclusion manager reads the model-difference rules only
+at boot (Wildcard's evidence says yes on the a6700). Because the a6700 evidence makes the gate runtime state after
+boot, no data-only `cine_ei.so` is built; see the Decision in `plans/card-loader.decisions.tsv`.
 
 ## Questions for its planning round
 

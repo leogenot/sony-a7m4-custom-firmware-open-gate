@@ -105,3 +105,26 @@ def test_the_log_shooting_code_ships_in_602(appfw):
                    b"FUNC_exposure_index_base_iso_low_next_seq\0",
                    b"No1148_CineEIBaseISO\0"):
         assert data.count(symbol) == 1, symbol
+
+
+# A 16-byte-stride table (relocated pointer + two u32 ids per record) holds the Log Shooting model-difference rule
+# 0x3ab next to its parameter 0x3a3; which neighbouring pointer is its rule body is not settled yet (README "Map").
+RULE_TABLE_PAIR = 0x5164E98
+RULE_TABLE_POINTERS = {0x5164E90: 0x5AB9DF8, 0x5164EA0: 0x5AB9E20}
+
+
+@needs_appfw
+def test_rule_0x3ab_is_paired_with_log_shooting_in_a_pointer_table(appfw):
+    data, offset, relocs = appfw
+    assert struct.unpack_from("<2I", data, offset(RULE_TABLE_PAIR)) == (0x3AB, 0x3A3)
+    assert {at: relocs[at] for at in RULE_TABLE_POINTERS} == RULE_TABLE_POINTERS
+
+
+@needs_appfw
+def test_a7iv_runs_the_exclusion_manager_wildcard_counts_at_boot(appfw):
+    data, _, _ = appfw
+    for symbol in (b"exclusion/exclusion_manager.cpp\0",
+                   b"void exclusion::exclusion_manager::init()\0",
+                   b"void exclusion::exclusion_manager::set_inh_status(exclusion::param_and_value_id_t, "
+                   b"exclusion::param_and_value_id_t, bool)\0"):
+        assert data.count(symbol) == 1, symbol
