@@ -107,8 +107,9 @@ def test_the_log_shooting_code_ships_in_602(appfw):
         assert data.count(symbol) == 1, symbol
 
 
-# A 16-byte-stride table (relocated pointer + two u32 ids per record) holds the Log Shooting model-difference rule
-# 0x3ab next to its parameter 0x3a3; which neighbouring pointer is its rule body is not settled yet (README "Map").
+# The generated model-difference registry (0x51600d0..0x54a61e0, 214545 records of 16 bytes: a relocated body
+# pointer at +0, the rule id at +8, the target parameter id at +12). The record at 0x5164e90 is Log Shooting's rule:
+# body 0x5ab9df8, rule 0x3ab, parameter 0x3a3 (README "Premise (part 3)"). Record +0 is the record's OWN body.
 RULE_TABLE_PAIR = 0x5164E98
 RULE_TABLE_POINTERS = {0x5164E90: 0x5AB9DF8, 0x5164EA0: 0x5AB9E20}
 
@@ -118,6 +119,89 @@ def test_rule_0x3ab_is_paired_with_log_shooting_in_a_pointer_table(appfw):
     data, offset, relocs = appfw
     assert struct.unpack_from("<2I", data, offset(RULE_TABLE_PAIR)) == (0x3AB, 0x3A3)
     assert {at: relocs[at] for at in RULE_TABLE_POINTERS} == RULE_TABLE_POINTERS
+
+
+# Premise (part 3): the record layout is now settled. Record 0x5164e90 = {body=0x5ab9df8, rule=0x3ab, param=0x3a3};
+# the body at 0x5ab9df8 is a {begin, end} range of 16-byte condition records (data in the file). "LS excluded" is not
+# a flippable flag in these bytes -- it is realised only as a boot-time .bss counter increment (see the test below).
+RULE_0X3AB_RECORD = 0x5164E90
+RULE_0X3AB_BODY = 0x5AB9DF8
+RULE_0X3AB_BODY_BEGIN = 0x51C7A10
+RULE_0X3AB_BODY_END = 0x51D9720
+
+
+@needs_appfw
+def test_rule_0x3ab_body_is_a_condition_array_range(appfw):
+    data, offset, relocs = appfw
+    assert relocs[RULE_0X3AB_RECORD] == RULE_0X3AB_BODY  # record +0 is its own body pointer
+    assert struct.unpack_from("<2I", data, offset(RULE_0X3AB_RECORD + 8)) == (0x3AB, 0x3A3)
+    assert relocs[RULE_0X3AB_BODY] == RULE_0X3AB_BODY_BEGIN      # body +0 = begin
+    assert relocs[RULE_0X3AB_BODY + 8] == RULE_0X3AB_BODY_END    # body +8 = end
+    assert (RULE_0X3AB_BODY_END - RULE_0X3AB_BODY_BEGIN) % 16 == 0  # array of 16-byte condition records
+
+
+def _adrp_target(word, pc):
+    """Resolve an AArch64 ADRP instruction word at address pc to the page it computes."""
+    immlo = (word >> 29) & 3
+    immhi = (word >> 5) & 0x7FFFF
+    imm = (immhi << 2) | immlo
+    if imm & (1 << 20):
+        imm -= 1 << 21
+    return (pc & ~0xFFF) + (imm << 12)
+
+
+# The decisive premise proof. exclusion::exclusion_manager::set_inh_status (0x24d0514) does not re-read the rule
+# rows: it maintains a per-(param,value) inhibit COUNTER in .bss at 0x7f90128 (adrp x19,<page> @0x24d052c ;
+# add x19,x19,#0x128 @0x24d0538). inhibit=true => ++counter (0x24d053c ldr / 0x24d0540 add #1 / 0x24d0548 str);
+# clear => --counter (0x24d0578 sub #1) then tbz w2,#31 (0x24d0580): a negative result trips the underflow assert
+# at exclusion/exclusion_manager.cpp:1816 (mov w1,#0x718 @0x24d0594). This is the A7 IV twin of Wildcard's a6700
+# exclusion_manager.cpp:1599 guard. The LS class exclusion is applied to this counter once, when the model is
+# established at boot; queries read the live .bss counter, never the file rule rows. So a card module running after
+# the card mounts cannot lift the gate with data patches -- the only in-RAM path is writing the live counter, which
+# has no stock bytes to check (README "Premise (part 3)", plans/card-loader.decisions.tsv).
+SET_INH_STATUS = 0x24D0514
+INH_COUNTER_ADRP = (0x24D052C, 0x9002D613)  # adrp x19, 0x7f90000
+INH_COUNTER_ADD = (0x24D0538, 0x9104A273)   # add x19, x19, #0x128
+INH_COUNTER_BASE = 0x7F90128
+INH_INC_WORDS = {0x24D053C: 0xB8747A63, 0x24D0540: 0x11000463, 0x24D0548: 0xB8347A63}
+INH_DEC_WORDS = {0x24D0578: 0x51000442, 0x24D0580: 0x36F800E2}
+INH_UNDERFLOW_NAME = (0x24D058C, 0x91286042)  # add x2, x2, #0xa18  -> "...set_inh_status(...)" at 0x4388a18
+INH_UNDERFLOW_FILE = (0x24D0590, 0x9125E000)  # add x0, x0, #0x978  -> "exclusion_manager.cpp" at 0x4388978
+INH_UNDERFLOW_LINE = (0x24D0594, 0x5280E301)  # mov w1, #0x718 = line 1816
+EXCLUSION_CPP_UNDERFLOW_LINE = 1816
+
+
+@needs_appfw
+def test_the_ls_gate_is_a_bss_inhibit_counter_not_file_data(appfw):
+    data, offset, relocs = appfw
+
+    def word(va):
+        return struct.unpack_from("<I", data, offset(va))[0]
+
+    # The counter-array base is computed in-code as 0x7f90000 + 0x128.
+    assert word(INH_COUNTER_ADRP[0]) == INH_COUNTER_ADRP[1]
+    assert word(INH_COUNTER_ADD[0]) == INH_COUNTER_ADD[1]
+    add_imm = (INH_COUNTER_ADD[1] >> 10) & 0xFFF
+    assert _adrp_target(INH_COUNTER_ADRP[1], INH_COUNTER_ADRP[0]) + add_imm == INH_COUNTER_BASE
+
+    # The increment (inhibit) and decrement (clear + underflow guard) instruction words are exactly these.
+    for va, expected in {**INH_INC_WORDS, **INH_DEC_WORDS}.items():
+        assert word(va) == expected, hex(va)
+
+    # The underflow assert carries line 1816 and the two exclusion_manager.cpp strings.
+    assert word(INH_UNDERFLOW_NAME[0]) == INH_UNDERFLOW_NAME[1]
+    assert word(INH_UNDERFLOW_FILE[0]) == INH_UNDERFLOW_FILE[1]
+    assert word(INH_UNDERFLOW_LINE[0]) == INH_UNDERFLOW_LINE[1]
+    assert ((INH_UNDERFLOW_LINE[1] >> 5) & 0xFFFF) == EXCLUSION_CPP_UNDERFLOW_LINE
+
+    # The counter array lives in .bss: a PT_LOAD covers it in memsz but not in filesz, so it has no stock bytes.
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phnum, = struct.unpack_from("<H", data, 0x38)
+    loads = [struct.unpack_from("<IIQQQQQQ", data, phoff + i * 56) for i in range(phnum)]
+    loads = [p for p in loads if p[0] == PT_LOAD]
+    assert any(p[3] + p[5] <= INH_COUNTER_BASE < p[3] + p[6] for p in loads)  # [vaddr+filesz, vaddr+memsz)
+    with pytest.raises(AssertionError):
+        offset(INH_COUNTER_BASE)  # no file backing: the fixture's offset() cannot map a .bss address
 
 
 @needs_appfw

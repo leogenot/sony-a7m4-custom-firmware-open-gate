@@ -71,18 +71,46 @@ count arrays (`0x51c7a10`, `0x51d9720`): data in the file, so the rows themselve
 58 live counters and clears their flags. Its Layer 1/2 support flags are likewise found in live `unordered_map` nodes
 on the heap (`umap_find_node`), not in the file. If the A7 IV behaves the same, a module that runs after the card
 mounts cannot lift rule `0x3ab` by editing its rows; it would have to edit the exclusion manager's live counters,
-which are runtime state (no stock bytes to check). Not verified on the A7 IV: `exclusion_manager::init()` was not
-disassembled.
+which are runtime state (no stock bytes to check). This is now confirmed on the A7 IV by disassembly: see
+"Premise (part 3)" below.
 
 **Menu leaves (part 2, not pinned).** A structural scan (a relocated row pointer at leaf +0x58, the row count at
 +0x54, rows of stride `0x80` whose +0x38 equals the leaf's +0x64, row id at +0 = +4) finds 878 leaves in stock 6.02.
 None has 18 rows (the a6700's EI Auto item has 18). The Log Shooting, Base ISO, Switch EI and EI leaves are not
 identified: the leaf's +0x64 id is not a `PRM_*` id, and titles are text ids only.
 
-**Not established yet:** the layout of the `0x5164e60` table and the rows of rule `0x3ab`; which leaves are Log
-Shooting's, Base ISO's and the EI items'; whether the A7 IV's exclusion manager reads the model-difference rules only
-at boot (Wildcard's evidence says yes on the a6700). Because the a6700 evidence makes the gate runtime state after
-boot, no data-only `cine_ei.so` is built; see the Decision in `plans/card-loader.decisions.tsv`.
+**Premise (part 3) — settled on the Mac by disassembly. The premise FAILS: the Log Shooting gate is boot-time
+runtime state, not data a card module can edit after mount.** Verified in stock 6.02's `appFw.so`
+(*pinned*, `tests/test_cine_ei_map.py`):
+
+- *Record layout.* The model-difference registry is a generated array of 214545 16-byte records at
+  `0x51600d0`..`0x54a61e0`: a relocated body pointer at +0, the rule id at +8, the target parameter id at +12. Log
+  Shooting's record is `0x5164e90` = `{body 0x5ab9df8, rule 0x3ab, param 0x3a3}`. The record's own +0 pointer
+  (`0x5ab9df8`) is its body; `0x5164ea0`'s pointer is the *next* record's body. The body `0x5ab9df8` is a
+  `{begin 0x51c7a10, end 0x51d9720}` range — an array of 16-byte condition records (data in the file). There is no
+  single "LS excluded" flag in these bytes to flip.
+- *How the gate is realised.* `exclusion::exclusion_manager::set_inh_status` (`0x24d0514`, reached from the string at
+  `0x4388a18`) keeps a per-`param_and_value_id` inhibit **counter** in `.bss` at `0x7f90128` (`adrp x19,0x7f90000` at
+  `0x24d052c`; `add x19,x19,#0x128` at `0x24d0538`). Inhibit raises the counter (`ldr/add #1/str` at
+  `0x24d053c`–`0x24d0548`); clearing lowers it (`sub #1` at `0x24d0578`) and a negative result trips the underflow
+  assert at `exclusion/exclusion_manager.cpp:1816` (`tbz w2,#31` at `0x24d0580`; `mov w1,#0x718` at `0x24d0594`).
+  This is the A7 IV twin of the a6700's `exclusion_manager.cpp:1599` guard that Wildcard works around.
+- *Why data-after-mount cannot lift it.* `0x7f90128` is in `.bss` (a `PT_LOAD` covers it in memsz but not filesz —
+  **no stock bytes exist for it**). The LS-class exclusion from rule `0x3ab` is applied to this counter once, when the
+  model / feature-manager parameter is established at boot; that parameter does not change afterwards. Queries read
+  the live counter (and condition-list state), not the file rule rows, so editing `0x5ab9df8`'s rows after the card
+  mounts changes nothing. `init()` (`0x24d2118`) builds the 4402-entry per-parameter value array at `0x7fac268`;
+  `run_exclusion()` (`0x24d2718`, takes the value stocker) iterates that live array on each change and adjusts the
+  counters through `set_inh_status` — it never re-reads the registry to re-derive the model-difference contribution.
+
+The only in-RAM way to lift the gate is to write the live `.bss`/heap counter (Wildcard's a6700 route: decrement the
+exclusion manager's counters), which is runtime state with no stock "old bytes" to check. Because the brief's build
+condition ("every gate is data and changeable after mount") is not met, no data-only `cine_ei.so` is built; see the
+Decision in `plans/card-loader.decisions.tsv`.
+
+**Not established yet:** the exact boot call site that first increments rule `0x3ab`'s counter (the architecture is
+proven regardless: the gate is a `.bss` counter, not file data); which menu leaves are Log Shooting's, Base ISO's and
+the EI items'; the base-ISO value defaults (a product call).
 
 ## Questions for its planning round
 
