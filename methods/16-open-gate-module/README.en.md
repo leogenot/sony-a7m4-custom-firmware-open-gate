@@ -21,7 +21,8 @@ in this module.
   at the kit's own addresses (`0x1f786a0`..`0x1f7871c`), applied first in every preset.
 - Everything is in RAM: a cold start brings stock back. Delete `mode.txt` (or write `off`) to stop applying it.
 
-Each outcome goes to the module's log on the card; the last line always starts with `result=`:
+Each outcome goes to `pilot/modules/open_gate/module.log` on the card; the last line always starts with
+`result=`:
 `result=ok`, `result=off`, `result=refused` (foreign bytes, or a non-stock `native_mode`), `result=failed` (a write
 failed and the touched sites were put back, or putting back failed: cold start), `result=gave_up` (still on movie or
 the coprocessor still not ready after two minutes).
@@ -31,7 +32,7 @@ the coprocessor still not ready after two minutes).
 1. Install method 15's package and copy its `card/pilot/` folder to the card's root (it holds `modules.json`,
    `hello.so`, `probe.so` and `open_gate.so`).
 2. Create `pilot/modules/open_gate/mode.txt` on the card holding `4k` or `5.7k`.
-3. Switch the camera on with the dial on stills, then read the `open_gate` log in the loader's card folder.
+3. Switch the camera on with the dial on stills, then read `pilot/modules/open_gate/module.log`.
 
 ## How it is built
 
