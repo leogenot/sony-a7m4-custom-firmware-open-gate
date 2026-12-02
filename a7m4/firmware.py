@@ -194,10 +194,88 @@ def ext_replace(image, path, replacement, expected_source):
 Read = Callable[[str], bytes]   # TAR member name -> its bytes, as decoded from the source DAT
 
 
+_EXT_NAME = re.compile(r"[A-Za-z0-9_.+-]+")
+_SB_WTIME = 1024 + 0x30          # ext2 superblock s_wtime (le32)
+
+
+def _ext_tree(fs) -> dict[str, tuple]:
+    """{path: (type, mode, uid, gid, SHA-256 of contents or link target)} for every entry under the root."""
+    import stat
+    result, pending = {}, [("", fs.root)]
+    while pending:
+        prefix, directory = pending.pop()
+        for node in directory.iterdir():
+            if node.filename in (".", ".."):
+                continue
+            path = prefix + node.filename
+            require(path not in result, "EXTFS", f"Duplicate directory entry {path}")
+            kind, inode = stat.S_IFMT(node.inode.i_mode), node.inode
+            if kind == stat.S_IFDIR:
+                pending.append((path + "/", node))
+                content = None
+            elif kind in (stat.S_IFREG, stat.S_IFLNK):
+                content = digest(node.open().read())
+            else:
+                content = None
+            result[path] = (kind, inode.i_mode, inode.i_uid, inode.i_gid, content)
+    return result
+
+
 def ext_add(image: bytes, path: str, data: bytes, *, debugfs: Path) -> bytes:
     """Add one new regular file to an ext2 image with e2fsprogs' debugfs, then reopen the result and require every
     other file to be byte-identical. The image keeps its length."""
-    raise NotImplementedError("card loader M1: ext_add")
+    import stat
+    import subprocess
+    import tempfile
+    from dissect.extfs import ExtFS
+    debugfs = Path(debugfs)
+    e2fsck = debugfs.with_name("e2fsck")
+    require(debugfs.is_file() and e2fsck.is_file(), "E2FSPROGS", f"Need debugfs and e2fsck from e2fsprogs: {debugfs}")
+    parts = path.split("/")
+    require(len(parts) >= 2 and all(_EXT_NAME.fullmatch(p) and p not in (".", "..") for p in parts), "EXTFS",
+            f"Not a plain relative path: {path!r}")
+    parent, name = "/".join(parts[:-1]), parts[-1]
+    from dissect.extfs.exceptions import Error as ExtError
+    fs = ExtFS(io.BytesIO(image))
+    try:
+        directory = fs.get(parent)
+    except ExtError:
+        directory = None
+    require(directory is not None and stat.S_IFMT(directory.inode.i_mode) == stat.S_IFDIR, "EXTFS",
+            f"{parent} is not a directory in the image")
+    require(name not in directory.listdir(), "EXISTS", f"{path} is already in the image")
+    before = _ext_tree(fs)
+    # Every time debugfs writes (the new inode, the superblock) is the image's own last write time, so two builds
+    # from the same inputs give the same bytes.
+    stamp = struct.unpack_from("<I", image, _SB_WTIME)[0]
+    with tempfile.TemporaryDirectory(prefix="a7m4-ext-add-") as temp:
+        temp = Path(temp)
+        work, source, commands = temp / "image.ext2", temp / "data.bin", temp / "commands.txt"
+        require(not any(c.isspace() for c in str(temp)), "EXTFS", "Temporary path contains whitespace")
+        work.write_bytes(image)
+        source.write_bytes(data)
+        commands.write_text("".join(f"{line}\n" for line in (
+            f"cd /{parent}", f"write {source} {name}", f"set_inode_field {name} mode 0100755",
+            f"set_inode_field {name} uid 0", f"set_inode_field {name} gid 0",
+            *(f"set_inode_field {name} {field} {stamp:#x}" for field in ("atime", "mtime", "ctime")))), "ascii")
+        env = {"PATH": "/usr/bin:/bin", "E2FSPROGS_FAKE_TIME": str(stamp)}
+        done = subprocess.run([str(debugfs), "-w", "-f", str(commands), str(work)], capture_output=True, env=env)
+        # debugfs exits 0 even when a command fails; its errors go to stderr after the version banner.
+        errors = [line for line in done.stderr.decode("utf-8", "replace").splitlines()
+                  if line.strip() and not line.startswith("debugfs ")]
+        require(done.returncode == 0 and not errors and b"Allocated inode:" in done.stdout, "DEBUGFS",
+                "debugfs failed: " + "; ".join(errors or [done.stdout.decode("utf-8", "replace")[-500:]]))
+        check = subprocess.run([str(e2fsck), "-fn", str(work)], capture_output=True, env=env)
+        require(check.returncode == 0, "E2FSCK", "e2fsck -fn reports problems: "
+                + (check.stdout + check.stderr).decode("utf-8", "replace")[-2000:])
+        result = work.read_bytes()
+    require(len(result) == len(image), "SIZE", "debugfs changed the image length")
+    after = _ext_tree(ExtFS(io.BytesIO(result)))
+    added = after.pop(path, None)
+    require(added == (stat.S_IFREG, 0o100755, 0, 0, digest(data)), "EXTFS", f"{path} does not read back as written")
+    require(after == before, "EXTFS", "debugfs changed other files: "
+            + ", ".join(sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p)))[:2000])
+    return result
 
 
 def repack(source: Path, output: Path, *, expect: tuple[str, str], private_key: Path, public_key: Path,
