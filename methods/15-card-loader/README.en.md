@@ -82,8 +82,12 @@ writes `TRIPPED`, and skips that exact set — so one bad module can't wedge the
 
 - **hello** logs a single line, proving the loader staged it, resolved its init symbol, bound its API, and called it.
 - **probe** logs the drive letter that mounted, a boot counter kept in its own card directory, the monotonic/boot time
-  and uptime when it ran, and whether `/tmp_wbshd` still holds its marker — which tells a cold power-on from a
-  warm-snapshot restore.
+  and uptime when it ran, and whether `/tmp_wbshd` still holds the marker it left at an earlier start
+  (`tmp_marker=present|absent`).
+  - The probe only runs when `DT_INIT` runs. A power-on that restores the warm-boot RAM snapshot skips `DT_INIT`, so
+    nothing loads and nothing is logged.
+  - To find out whether power-ons restore the snapshot, switch the camera on N times and compare `boot_count`: a rise
+    of N means every power-on ran `DT_INIT`; a smaller rise means the others were restores.
 
 ## What is and isn't tested
 

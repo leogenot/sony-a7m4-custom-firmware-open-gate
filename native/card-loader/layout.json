@@ -62,7 +62,7 @@
   "pilot_module_files.c": "285d288b732dd9d8b15ce99512b244068da688d269e6a6d9823111dc4c4e45c8",
   "pilot_modules.c": "d49273f14ba4dc474732fe01655d638d62caa0e23f843807621171ea8be12d28",
   "modules/hello/hello.c": "c29712344cb46541abb631eac7331d665f34dc4e1ee2e90f53922ba451e3220c",
-  "modules/probe/probe.c": "466f1decb6a7917ff5605b8ee418f56fea442e3aae9c71df519c372eecdbfe89"
+  "modules/probe/probe.c": "de51654a11c859e00a61e220093c1a7e8bf4690f0aa1895a5c4482b72af37a8a"
  },
  "island": {
   "bytes": 38,
@@ -83,7 +83,7 @@
   "probe.so": {
    "source": "modules/probe/probe.c",
    "bytes": 3992,
-   "sha256": "9729360edaa9570dde2400292ef905d1f22a79c1d1ba5bed2148a1a7848c2155"
+   "sha256": "9c17095dae33c2065b99d823fc18ae65694bbcbf916124472ad08500b38c23f7"
   }
  }
 }

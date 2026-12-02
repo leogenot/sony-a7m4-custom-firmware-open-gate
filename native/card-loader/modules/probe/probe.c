@@ -8,9 +8,14 @@
  *     survives power cycles and counts how often the loader reached this module;
  *   - start / monotonic / boottime: the wall-clock time, CLOCK_MONOTONIC (time since
  *     boot = uptime when the module ran) and CLOCK_BOOTTIME;
- *   - snapshot: cold vs warm. A marker on /tmp_wbshd (the warm-boot scratch filesystem)
- *     survives a warm-snapshot restore but not a cold power-on, where the scratch
- *     filesystem is fresh; its presence tells the two apart.
+ *   - tmp_marker: whether a marker this probe left on /tmp_wbshd at an earlier start is
+ *     still there, i.e. whether that scratch filesystem survived the power cycle.
+ *
+ * This probe runs only when DT_INIT runs. A power-on that restores the warm-boot RAM
+ * snapshot skips DT_INIT, so the loader and this probe don't run and log nothing. Whether
+ * power-ons restore the snapshot is therefore read from boot_count: switch the camera on
+ * N times; boot_count rising by N means every power-on ran DT_INIT, by less means the
+ * others were restores.
  */
 #define _GNU_SOURCE
 #include "pilot.h"
@@ -22,7 +27,7 @@
 #include <unistd.h>
 
 #define PROBE_NAME "probe"
-#define PROBE_WARM_MARKER "/tmp_wbshd/pilot/probe-warm-marker"
+#define PROBE_TMP_MARKER "/tmp_wbshd/pilot/probe-marker"
 
 static long read_counter(const PilotApi *api)
 {
@@ -72,9 +77,9 @@ PilotStatus pilot_module_init(const PilotApi *api)
     if (!api->time_utc || api->time_utc(utc, sizeof utc) != PILOT_STATUS_OK)
         memcpy(utc, "unavailable", sizeof "unavailable");
 
-    int warm = access(PROBE_WARM_MARKER, F_OK) == 0;
-    if (!warm) {
-        int fd = open(PROBE_WARM_MARKER, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int marker = access(PROBE_TMP_MARKER, F_OK) == 0;
+    if (!marker) {
+        int fd = open(PROBE_TMP_MARKER, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0)
             (void)close(fd);
     }
@@ -82,11 +87,11 @@ PilotStatus pilot_module_init(const PilotApi *api)
     char line[320];
     int length = snprintf(line, sizeof line,
                           "probe: drive=%c boot_count=%ld start=%s monotonic=%lld.%03lds "
-                          "boottime=%lld.%03lds snapshot=%s",
+                          "boottime=%lld.%03lds tmp_marker=%s",
                           drive, count, utc,
                           (long long)monotonic.tv_sec, monotonic.tv_nsec / 1000000l,
                           (long long)boottime.tv_sec, boottime.tv_nsec / 1000000l,
-                          warm ? "warm" : "cold");
+                          marker ? "present" : "absent");
     if (length <= 0 || (size_t)length >= sizeof line)
         return PILOT_STATUS_RANGE;
     return api->mlog->print(api->mlog, line);
