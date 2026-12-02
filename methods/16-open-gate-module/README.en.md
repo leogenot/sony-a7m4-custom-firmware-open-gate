@@ -1,46 +1,72 @@
-# Method 16: open gate as a card module (milestone M2, in progress)
+# Method 16: open gate as a card module (milestone M2)
 
-Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). Built on method 15: the stock 6.02 package
-with the start-up hook and `/usr/lib/pilot.so`. **Nothing here is built yet.** This note fixes the scope the milestone
-starts from; it gets its own planning round (scope, then interfaces) before any code.
+Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). It needs method 15's package: stock 6.02
+with the start-up hook and `/usr/lib/pilot.so`. **Built and tested on a Mac only; not yet run on a camera.**
 
-## Goal
+## What it does
 
-The open gate modes beta-0.2 ships (4K 3:2 3840x2560 and 5.7K 3:2 5760x3840, NTSC and PAL), as a module on the card
-(`/pilot/open_gate.so`) on stock 6.02, instead of the fixed-address code compiled into v0.1.3's `appFw.so`.
+`open_gate.so` brings beta's open gate to stock 6.02 from the card: 4K 3:2 (3840x2560) and 5.7K 3:2 (5760x3840), NTSC
+and PAL, applied with the dial on stills, exactly as beta applies them. Movie-mode apply and the other kit modes are not
+in this module.
 
-## What exists today
+- At start-up the loader calls the module once. It reads `mode.txt` from its card folder: `4k` or `5.7k` applies that
+  mode; `off`, an empty or missing file, or anything else applies nothing and writes nothing.
+- With a mode set, one background thread tries once a second for up to two minutes, waiting while the coprocessor isn't
+  ready or the dial is on movie. It stops at the first success or refusal.
+- Before anything else it checks that appFw's dial getter (`native_mode`, `0x28ecdf8`) holds stock 6.02's five
+  instructions; if not, it applies nothing.
+- Every site's bytes are read before the first write. A site that holds neither its stock bytes nor an open-gate
+  preset's bytes means nothing is written at all.
+- Step 1 (`dmmwb4688_v1`, the taller raw write buffer) was a `DMMCFG.BIN` edit in beta. Here it is four CP RAM writes
+  at the kit's own addresses (`0x1f786a0`..`0x1f7871c`), applied first in every preset.
+- Everything is in RAM: a cold start brings stock back. Delete `mode.txt` (or write `off`) to stop applying it.
 
-- `native/open-gate/` and `a7m4/open_gate.py`: the beta implementation. It is linked at fixed addresses into a new
-  section of **v0.1.3's** `appFw.so`, hooks 18 call sites, and takes over Erlla's Custom Shutter Sound page for its menu.
-  None of those addresses or pages exist on stock 6.02.
-- ArcaneLantern's `a7iv-open-gate-test` kit applies open gate to **stock 6.02** in RAM over USB (its README targets
-  firmware 6.02). Its designs (`windows/tools/modding/designs/*.json`) list the sites and old values; the files don't
-  record a firmware version, so they must be checked against stock 6.02's `appFw.so` before reuse.
-- The loader gives a module `memory_read` and `memory_patch` (compare-and-swap on `appFw.so`'s mapped pages) through
-  `PilotApi`, and `dlopen` relocates the module, so it holds no fixed addresses of its own.
+Each outcome goes to the module's log on the card; the last line always starts with `result=`:
+`result=ok`, `result=off`, `result=refused` (foreign bytes, or a non-stock `native_mode`), `result=failed` (a write
+failed and the touched sites were put back, or putting back failed: cold start), `result=gave_up` (still on movie or
+the coprocessor still not ready after two minutes).
 
-## Verified on the Mac (2026-12-02)
+## Use it
 
-- Stock 6.02's `CPAPP-B.BIN`, `av-cam.bin` and `libmpr.so` are not v0.1.3's files (different SHA-256; only
-  `DMMCFG.BIN` is the same). Still, every file-backed site of beta's four presets (4K and 5.7K 3:2, NTSC and PAL) holds
-  its old bytes in stock 6.02's files: `tests/test_open_gate_module.py`. The stored-record runs and the few CP runs past
-  the loaded `CPAPP-B.BIN` image exist only in RAM; the module checks them before writing.
-- Step 1 (`dmmwb4688_v1`) was a build-time `DMMCFG.BIN` edit in beta. The M1 package keeps `nflasha8` stock, so the
-  module writes the kit's own CP RAM addresses for the same four words (`0x1f786a0`..`0x1f7871c`), as the kit does on
-  stock 6.02. Their old values are in 6.02's `DMMCFG.BIN` at the design's file offsets.
-- Beta's dial getter (`native_mode`, appFw `0x28ecdf8`) and `dlsym` (`0x17166a0`) have no name in stock 6.02's
-  `.dynsym`. The module calls libdl's `dlsym` directly; the dial getter is an open decision.
+1. Install method 15's package and copy its `card/pilot/` folder to the card's root (it holds `modules.json`,
+   `hello.so`, `probe.so` and `open_gate.so`).
+2. Create `pilot/modules/open_gate/mode.txt` on the card holding `4k` or `5.7k`.
+3. Switch the camera on with the dial on stills, then read the `open_gate` log in the loader's card folder.
 
-## Questions for its planning round
+## How it is built
 
-- Which modes and frame rates the first version carries, and whether the movie-mode apply (alpha-movie-0.1) is in.
-- How the mode is chosen before M3's menu page exists: a setting file on the card, or a fixed mode per module build.
-- Whether the module applies the kit's 6.02 designs as they are, or re-derives the sites.
-- What the module does when a site doesn't hold its expected old bytes (refuse and log is the default).
+- `native/card-loader/modules/open_gate/open_gate.c` is the module. It includes beta's `native/open-gate/og_mem.c`
+  (coprocessor, `av-cam.bin` and `libmpr.so` access) and `og_reconcile.c` (check every site, undo, apply, roll back)
+  unchanged. Only `pilot_module_init` is exported.
+- `og_module.h` (the site image and the `native_mode` guard) and `og_config.h` (beta's camera constants) are
+  generated by `a7m4/open_gate_module.py` from the kit's designs and committed:
+  `python -I -c "import sys; sys.path.insert(0, '.'); from a7m4.open_gate_module import main; main()" --designs <kit>/windows/tools/modding/designs`.
+- `native/card-loader/layout.json` pins the module's source, every file it includes and the built `open_gate.so`;
+  method 15's `build` writes it to `card/pilot/` and `modules.json` after `hello.so` and `probe.so`.
 
-## Checks to prove (draft)
+## Tested on the Mac
 
-- On the Mac: every patch site and old value matches stock 6.02's `appFw.so`; the module builds within the camera's
-  limits (as method 15's `compile_native` checks).
-- On the camera: 4K and 5.7K 3:2 record with the module on the card, and stock 16:9 without it.
+- `tests/test_open_gate_module.py`: every file-backed site of the four presets holds its old bytes in stock 6.02's
+  `CPAPP-B.BIN`, `av-cam.bin` and `libmpr.so`, and step 1's old values are in 6.02's `DMMCFG.BIN`. Regenerating the
+  headers from the kit gives the committed bytes. The module's image is beta's with step 1 first. The guard's five
+  instructions are stock 6.02 `appFw.so`'s at `0x28ecdf8`.
+- The host simulation (`tests/native/open_gate_emu.c`) runs the module, `og_mem.c` and `og_reconcile.c` over stock
+  6.02's files as fake camera memory:
+  - mode off, missing, empty or unknown: no writes;
+  - 4K and 5.7K, NTSC and PAL: exactly the preset's writes in order, step 1 first (296 and 405 DMA/`libmpr` writes);
+  - a foreign byte at the last site, or a non-stock `native_mode`: zero writes and a `result=refused` line;
+  - dial on movie: retries, logs the wait once, gives up after the window; back on stills it applies on the next try.
+- `tests/test_card_loader.py`: `open_gate.so` builds reproducibly with the pinned Zig, exports only
+  `pilot_module_init`, needs only `libc`, `libdl` and `libpthread`, and uses no symbol newer than GLIBC_2.17.
+
+## What the camera run must check
+
+- The module's log reaches `result=ok` with `mode.txt` set to `4k`, then `5.7k`, on stills; stills and the movie
+  pipeline then record 3840x2560 and 5760x3840 as beta does, and stock 16:9 with `mode.txt` removed.
+- `native_mode` passes its guard on stock 6.02 (no `result=refused ... native_mode`).
+- `libsencore`'s functions resolve from the module (no `gave_up ... coprocessor not ready` with the camera idle).
+- Step 1 still takes effect when written at start-up rather than over USB after boot.
+- The ~7 CP sites past the `CPAPP-B.BIN` image and the stored-record sites hold their stock bytes (no
+  `result=refused ... foreign bytes` on a stock camera).
+- Whether a short power-off (warm start) re-runs the loader and so the module; if not, the mode is lost until the next
+  cold start (method 15's probe answers this).
