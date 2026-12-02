@@ -12,10 +12,11 @@ The open gate modes beta-0.2 ships (4K 3:2 3840x2560 and 5.7K 3:2 5760x3840, NTS
 ## What exists today
 
 - `native/open-gate/` and `a7m4/open_gate.py`: the beta implementation. It is linked at fixed addresses into a new
-  section of **v0.1.3's** `appFw.so`, hooks 15 call sites, and takes over Erlla's Custom Shutter Sound page for its menu.
+  section of **v0.1.3's** `appFw.so`, hooks 18 call sites, and takes over Erlla's Custom Shutter Sound page for its menu.
   None of those addresses or pages exist on stock 6.02.
-- ArcaneLantern's `a7iv-open-gate-test` kit applies open gate to **stock 6.02** in RAM over USB. Its designs
-  (`windows/tools/modding/designs/*.json`) pin the 6.02 sites and old values the module needs.
+- ArcaneLantern's `a7iv-open-gate-test` kit applies open gate to **stock 6.02** in RAM over USB (its README targets
+  firmware 6.02). Its designs (`windows/tools/modding/designs/*.json`) list the sites and old values; the files don't
+  record a firmware version, so they must be checked against stock 6.02's `appFw.so` before reuse.
 - The loader gives a module `memory_read` and `memory_patch` (compare-and-swap on `appFw.so`'s mapped pages) through
   `PilotApi`, and `dlopen` relocates the module, so it holds no fixed addresses of its own.
 
