@@ -63,7 +63,7 @@
   "pilot_modules.c": "d49273f14ba4dc474732fe01655d638d62caa0e23f843807621171ea8be12d28",
   "modules/hello/hello.c": "c29712344cb46541abb631eac7331d665f34dc4e1ee2e90f53922ba451e3220c",
   "modules/probe/probe.c": "de51654a11c859e00a61e220093c1a7e8bf4690f0aa1895a5c4482b72af37a8a",
-  "modules/open_gate/open_gate.c": "7f6502dac28d64087278c43ffde2ca7a312c7f21adc05b2314cac41ad336101e",
+  "modules/open_gate/open_gate.c": "2c915b2de7b87ede0037daecf436763794cc5c2b9215b152d1abab91958bff65",
   "modules/open_gate/og_config.h": "64efa3f5aaef8615c4c0219c1decdedf530e00ff84e9fddc7ea5b5818538faff",
   "modules/open_gate/og_module.h": "48af8481399f435272f90fdd259ea2d1d9a154fd1950e7d3e5d8c659f3f5fe8d",
   "../open-gate/og_mem.c": "aea4f61135959ae1defdb1ff01c18aba16369dabd10857b52a46cff6ff6bcc25",
@@ -71,7 +71,8 @@
   "../open-gate/og_image.h": "feacf8160b1b28d0def68d423ad2a05a148f4c0ada83366a12a77d9bcd483b91",
   "../open-gate/og_internal.h": "cd6327a82a0479c5543fae75a3d27af9df80ffa6911e7ef3826ed1e49004ef70",
   "../open-gate/og.h": "747613c420a0b9af624a3fb0d7cc2fca1343349dc86477427f775b7161fd59ae",
-  "../open-gate/og_sys.h": "d9376106c89f29fea29f2d374ef87b5dc30692f10920b5c8e18d7471b9d6db8a"
+  "../open-gate/og_sys.h": "d9376106c89f29fea29f2d374ef87b5dc30692f10920b5c8e18d7471b9d6db8a",
+  "modules/open_gate_mode.h": "2b3d3944412f2b685275747f22d9adbbe3348fceee085d9526fa83dae69f6663"
  },
  "island": {
   "bytes": 38,
@@ -104,10 +105,11 @@
     "../open-gate/og_image.h",
     "../open-gate/og_internal.h",
     "../open-gate/og.h",
-    "../open-gate/og_sys.h"
+    "../open-gate/og_sys.h",
+    "modules/open_gate_mode.h"
    ],
    "bytes": 54160,
-   "sha256": "ef7374f95b024b6c9c2e5dd1afba3f9ad67a78d7643edaba9f0b6b1ed01dd43a"
+   "sha256": "ba11101dea055382fa1f118bc4e39ee167a5cbd34a8ea2c9f2b4bc02923d88d6"
   }
  }
 }

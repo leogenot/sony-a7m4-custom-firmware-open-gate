@@ -42,6 +42,7 @@
 #undef dlsym
 #include "../../../open-gate/og_reconcile.c"
 #include "og_module.h"
+#include "../open_gate_mode.h"
 
 #ifndef OGM_RETRY_MS
 #define OGM_RETRY_MS 1000u
@@ -121,17 +122,14 @@ static int fuse_armed(void)
            !strncmp(text, "armed", 5);
 }
 
-static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
-
-/* mode.txt's first word: "4k" or "5.7k"; anything else is off. */
+/* mode.txt: "4k" or "5.7k", blanks trimmed; anything else is off (modules/open_gate_mode.h, shared with menu/dci). */
 static og_mode parse_mode(const char *text)
 {
-    while (blank(*text)) text++;
-    size_t n = strlen(text);
-    while (n && blank(text[n - 1])) n--;
-    if (n == 2 && !memcmp(text, "4k", 2)) return OG_4K_32;
-    if (n == 4 && !memcmp(text, "5.7k", 4)) return OG_57K_32;
-    return OG_OFF;
+    switch (open_gate_mode_parse(text)) {
+    case OPEN_GATE_MODE_4K: return OG_4K_32;
+    case OPEN_GATE_MODE_57K: return OG_57K_32;
+    default: return OG_OFF;
+    }
 }
 
 /* native_mode's address once its instructions read back as stock 6.02's; 0 and why, otherwise. */
