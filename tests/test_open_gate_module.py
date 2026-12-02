@@ -12,8 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from a7m4.open_gate_sites import (_CP_IMAGE_VA, _ROOT, _STORED_RECORD, STEP1, Family, Mode, Space, check_stock,
-                                  compile_image, dmmcfg_edits)
+from a7m4.open_gate_module import (APPFW_SHA256, MODULE_DIR, NATIVE_MODE_VA, NATIVE_MODE_WORDS, headers,
+                                   step1_runs)
+from a7m4.open_gate_sites import (_CP_IMAGE_VA, _ROOT, _STORED_RECORD, STEP1, Family, Mode, SiteImage, Space,
+                                  check_stock, compile_image, dmmcfg_edits)
 
 WORKSPACE = _ROOT.parent
 DESIGNS = Path(os.environ.get("OG_DESIGNS", WORKSPACE / "a7iv-open-gate-test/windows/tools/modding/designs"))
@@ -94,3 +96,61 @@ def test_step1_old_values_are_in_602_dmmcfg(stock):
     for edit, site in zip(edits, sites):
         assert stock["DmmCfg.bin"][edit.offset:edit.offset + len(edit.old)] == edit.old == bytes.fromhex(site["old"])
         assert int(site["ram_address"], 16) - _CP_IMAGE_VA >= len(stock["cpapp-b.bin"])
+
+
+# --- The card module's generated headers (native/card-loader/modules/open_gate/) ------------------------------------
+
+APPFW = DEV / "nflasha15_unpacked/lib/appFw.so"
+
+
+def committed_image() -> bytes:
+    """og_sites[] from the committed og_module.h."""
+    import re
+    text = (MODULE_DIR / "og_module.h").read_text("utf-8")
+    body = text[text.index("og_sites["):]
+    body = body[body.index("{") + 1:body.index("};")]
+    return bytes(int(h, 16) for h in re.findall(r"0x([0-9a-f]{2})", body))
+
+
+def test_committed_headers_regenerate_from_the_kit():
+    if not DESIGNS.is_dir():
+        pytest.skip("kit designs not available")
+    for name, text in headers(DESIGNS).items():
+        assert (MODULE_DIR / name).read_text("utf-8") == text, f"{name} is stale: rerun a7m4/open_gate_module.py"
+
+
+def test_module_image_is_beta_with_step1_first_in_every_preset(image):
+    module = SiteImage.decode(committed_image())
+    step1 = step1_runs(DESIGNS)
+    # Only the changed bytes of each word: 002da901 -> 0098f701 changes bytes 1..2, 7f050000 -> fe080000 bytes 0..1.
+    assert [(r.space, r.addr, r.old, r.new) for r in step1] == [
+        (Space.CP, 0x1f78709, bytes.fromhex("2da9"), bytes.fromhex("98f7")),
+        (Space.CP, 0x1f7871d, bytes.fromhex("2da9"), bytes.fromhex("98f7")),
+        (Space.CP, 0x1f786a0, bytes.fromhex("7f05"), bytes.fromhex("fe08")),
+        (Space.CP, 0x1f786b4, bytes.fromhex("7f05"), bytes.fromhex("fe08"))]
+    assert [(p.mode, p.family) for p in module.presets] == [(p.mode, p.family) for p in image.presets]
+    for ours, beta in zip(module.presets, image.presets):
+        assert ours.runs == tuple(step1) + beta.runs
+
+
+def test_module_image_sites_are_stock_602(stock):
+    module = SiteImage.decode(committed_image())
+    check_stock(module, stock)
+    for run in step1_runs(DESIGNS):     # step 1 is CP RAM past the image: checked on the camera before the write
+        assert run.addr - _CP_IMAGE_VA >= len(stock["cpapp-b.bin"])
+
+
+def test_native_mode_guard_is_stock_602_appfw():
+    """The module calls native_mode() only when its five instructions read back as these; they are stock 6.02's."""
+    if not APPFW.is_file():
+        pytest.skip("no unpacked 6.02 appFw.so")
+    from elftools.elf.elffile import ELFFile
+    data = APPFW.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == APPFW_SHA256 == json.loads(
+        (_ROOT / "native/card-loader/layout.json").read_text("utf-8"))["appfw"]["input_sha256"]
+    import io
+    seg = next(s for s in ELFFile(io.BytesIO(data)).iter_segments()
+               if s["p_type"] == "PT_LOAD" and s["p_vaddr"] <= NATIVE_MODE_VA < s["p_vaddr"] + s["p_filesz"])
+    offset = NATIVE_MODE_VA - seg["p_vaddr"] + seg["p_offset"]
+    assert data[offset:offset + len(NATIVE_MODE_WORDS)] == NATIVE_MODE_WORDS
+    assert NATIVE_MODE_WORDS.endswith(bytes.fromhex("c0035fd6"))       # ret: a leaf that returns the dial pointer
