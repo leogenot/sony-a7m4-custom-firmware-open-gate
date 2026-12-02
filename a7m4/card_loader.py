@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .common import ToolError, digest, require, sha256
+from .common import digest, require, sha256
 
 _ROOT = Path(__file__).resolve().parents[1]
 _NATIVE = _ROOT / "native/card-loader"
