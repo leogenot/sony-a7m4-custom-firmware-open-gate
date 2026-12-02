@@ -34,6 +34,7 @@
 #pragma GCC visibility push(hidden)
 
 #include "dci_module.h"
+#include "../open_gate_mode.h"
 
 #define FSYS_OPEN_READ 1
 #define MODE_TEXT_MAX 15u   /* open_gate.c reads mode.txt into 16 bytes; longer is off */
@@ -169,7 +170,6 @@ static const char *fsys_resolve(void)
     return 0;
 }
 
-static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 /* Open gate's mode as open_gate.c reads it (the loader's file read into 16 bytes, then parse_mode): "4k" or "5.7k"
  * with blanks around; absent, unreadable, over 15 bytes or anything else is off (0). Returns its name, or 0 for off. */
@@ -189,13 +189,11 @@ static const char *open_gate_mode(const char *path)
     (void)fsys.close(handle);
     if (used > MODE_TEXT_MAX) return 0;
     text[used] = 0;
-    const char *start = text;
-    while (blank(*start)) start++;
-    size_t n = strlen(start);
-    while (n && blank(start[n - 1])) n--;
-    if (n == 2 && !memcmp(start, "4k", 2)) return "4k";
-    if (n == 4 && !memcmp(start, "5.7k", 4)) return "5.7k";
-    return 0;
+    switch (open_gate_mode_parse(text)) {      /* the one copy of open gate's rule */
+    case OPEN_GATE_MODE_4K: return "4k";
+    case OPEN_GATE_MODE_57K: return "5.7k";
+    default: return 0;
+    }
 }
 
 /* Everything init checks before writing; why on the first failure. */
