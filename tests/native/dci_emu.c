@@ -178,7 +178,9 @@ int main(void)
             snprintf(missing, sizeof missing, "%s", arg);
         } else if (!strcmp(word, "file")) {
             char path[192], text[64] = {0};
-            if (sscanf(arg, "%191s %63[^\n]", path, text) < 1) return 2;
+            int at = 0;   /* keep the text's own leading blanks: only the one space after the path is a separator */
+            if (sscanf(arg, "%191s%n", path, &at) < 1) return 2;
+            snprintf(text, sizeof text, "%s", arg[at] ? arg + at + 1 : "");
             struct card_file *f = 0;
             for (unsigned i = 0; i < 8 && !f; i++)
                 if (!files[i].used) f = &files[i];
