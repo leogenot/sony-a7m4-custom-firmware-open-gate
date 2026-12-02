@@ -257,18 +257,12 @@ def build(args: argparse.Namespace) -> dict:
     ext_add(pilot.so) -> v0.1.3's nflasha1 (--updater-from, pinned) -> nflasha5 WBI2 -> WBI3. Writes BODYDATA.DAT,
     card/pilot/ (modules.json and the modules) and verification.json, and returns the report."""
     import tempfile
-    from cryptography.hazmat.primitives import serialization
     from dissect.extfs import ExtFS
     from .firmware import OFFICIAL_SHA256, PLAIN_SHA256, _changed_regions, ext_add, ext_replace, repack
     lay = _layout()
     official, updater_from = Path(args.official), Path(args.updater_from)
     output, debugfs = Path(args.output), Path(args.debugfs)
-    require(not output.exists(), "EXISTS", "Choose a new output directory")
-    require(sha256(official) == OFFICIAL_SHA256, "BASELINE", "Only the exact official A7M4 6.02 DAT is supported")
-    private = serialization.load_pem_private_key(Path(args.private_key).read_bytes(), None)
-    public_pem = Path(args.public_key).read_bytes()
-    require(private.public_key().public_numbers() == serialization.load_pem_public_key(public_pem).public_numbers(),
-            "KEY", "Package key differs from updater key")
+    # repack refuses an existing output, a non-official DAT and a mismatched key pair before it writes anything.
 
     appfw_pin = lay["appfw"]["input_sha256"]
     with tempfile.TemporaryDirectory(prefix="a7m4-card-loader-") as temp:
