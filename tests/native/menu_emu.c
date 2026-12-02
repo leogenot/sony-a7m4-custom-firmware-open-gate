@@ -160,7 +160,7 @@ static int fake_open(const char *path, void **handle, int flags)
     for (unsigned i = 0; i < 4; i++)
         if (!handles[i].file) {
             handles[i] = (struct handle){file, 0, flags != FSYS_OPEN_READ};
-            if (flags == FSYS_OPEN_CREATE) file->n = 0;   /* create truncates */
+            /* Create is not assumed to truncate: the old bytes stay past what is written (worst case). */
             *handle = &handles[i];
             return 0;
         }

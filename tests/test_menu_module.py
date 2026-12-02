@@ -215,10 +215,10 @@ def test_emu_the_getter_shows_mode_txt_off_when_absent_or_garbage(emu, seeds, te
 def test_emu_setter_stages_and_commit_writes_the_strings_open_gate_parses(emu, seeds):
     out = _run(emu, seeds, ["init", "get", "set 2", "get"])
     assert out["got"] == [0, 2] and MODE_TXT not in out["files"]             # browsing writes nothing
-    for alias, text in ((3275, b"5.7k\n"), (3274, b"4k\n"), (3273, b"off\n")):
+    for alias, text in ((3275, b"5.7k\n"), (3274, b"4k  \n"), (3273, b"off \n")):
         value, start = alias - ALIAS_BASE, "off" if alias == 3275 else "5.7k"
         out = _run(emu, seeds, [f"file {MODE_TXT} {start}", "init", "get", f"set {value}", f"commit {alias}", "get"])
-        assert out["files"][MODE_TXT] == text                                # create truncates: exactly these bytes
+        assert out["files"][MODE_TXT] == text            # same length every time, so no old tail survives
         assert out["got"] == [0 if start == "off" else 2, value]
         assert out["log"][-1] == f"mode={text.strip().decode()} written to open_gate/mode.txt; applies at the next start"
     out = _run(emu, seeds, ["init", "commit 3276", "get"])                     # not a row of this item
@@ -273,7 +273,7 @@ def test_emu_a_text_maker_that_returns_no_id_leaves_sony_s_texts(emu, seeds):
     out = _run(emu, seeds, ["maketext fail", "init", "get", "get", "set 1", "commit 3274"])
     assert out["patches"] == _expected_init(init) and out["texts"] == []
     assert out["log"][1] == "labels waiting: the text maker returned no text id; Sony's texts until the item is shown again"
-    assert out["files"][MODE_TXT] == b"4k\n"                                 # the row still works
+    assert out["files"][MODE_TXT] == b"4k  \n"                               # the row still works
 
 
 def test_emu_a_failed_write_puts_back_what_was_written(emu, seeds):
