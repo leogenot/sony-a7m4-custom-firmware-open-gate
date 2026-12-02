@@ -215,7 +215,7 @@ def test_emu_the_getter_shows_mode_txt_off_when_absent_or_garbage(emu, seeds, te
 def test_emu_setter_stages_and_commit_writes_the_strings_open_gate_parses(emu, seeds):
     out = _run(emu, seeds, ["init", "get", "set 2", "get"])
     assert out["got"] == [0, 2] and MODE_TXT not in out["files"]             # browsing writes nothing
-    for alias, text in ((3275, b"5.7k\n"), (3274, b"4k  \n"), (3273, b"off \n")):
+    for alias, text in ((3275, b"5.7k".ljust(14) + b"\n"), (3274, b"4k".ljust(14) + b"\n"), (3273, b"off".ljust(14) + b"\n")):
         value, start = alias - ALIAS_BASE, "off" if alias == 3275 else "5.7k"
         out = _run(emu, seeds, [f"file {MODE_TXT} {start}", "init", "get", f"set {value}", f"commit {alias}", "get"])
         assert out["files"][MODE_TXT] == text            # same length every time, so no old tail survives
@@ -268,12 +268,20 @@ def test_emu_texts_wait_for_the_resource_manager_then_apply(emu, seeds):
     assert len(out["patches"]) == len(init) + len(label) and out["texts"] == list(TEXTS)
 
 
+def test_emu_a_longer_hand_written_mode_txt_leaves_no_tail_without_truncation(emu, seeds):
+    """The fake card doesn't truncate on create (worst case): picking 4K over a 6-byte file open gate reads as 5.7k must
+    still read back as 4k, as open_gate.c parses it (first 15 bytes, blanks trimmed)."""
+    out = _run(emu, seeds, [f"file {MODE_TXT} \\r\\r5.7k", "init", "get", "set 1", "commit 3274"])
+    written = out["files"][MODE_TXT]
+    assert len(written) == 15 and written.decode().strip() == "4k"
+
+
 def test_emu_a_text_maker_that_returns_no_id_leaves_sony_s_texts(emu, seeds):
     _, init, _ = seeds
     out = _run(emu, seeds, ["maketext fail", "init", "get", "get", "set 1", "commit 3274"])
     assert out["patches"] == _expected_init(init) and out["texts"] == []
     assert out["log"][1] == "labels waiting: the text maker returned no text id; Sony's texts until the item is shown again"
-    assert out["files"][MODE_TXT] == b"4k  \n"                               # the row still works
+    assert out["files"][MODE_TXT] == b"4k".ljust(14) + b"\n"                # the row still works
 
 
 def test_emu_a_failed_write_puts_back_what_was_written(emu, seeds):

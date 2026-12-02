@@ -292,10 +292,11 @@ static uint32_t read_mode(void)
 
 static PilotStatus write_mode(uint32_t value)
 {
-    char text[8];
-    /* Every value is padded to the same 5 bytes ("off \n", "4k  \n", "5.7k\n"), which open_gate.c trims, so the
-     * new text always covers the old one even if Fsys_Open's create mode doesn't truncate the file. */
-    int length = snprintf(text, sizeof text, "%-4s\n", mode_names[value]);
+    /* Every value is padded to 15 bytes, the most open_gate.c reads (its buffer is 16 with the NUL) and which it trims,
+     * so the new text covers any file open gate would read as on, even if Fsys_Open's create mode doesn't truncate. */
+    enum { MODE_TEXT_BYTES = 15 };
+    char text[MODE_TEXT_BYTES + 1];
+    int length = snprintf(text, sizeof text, "%-*s\n", MODE_TEXT_BYTES - 1, mode_names[value]);
     void *handle = 0;
     if (fsys.open(mode_path, &handle, FSYS_OPEN_CREATE) != 0 || !handle) {
         fsys_consume_error();
