@@ -307,6 +307,17 @@ def test_build_outputs_a_package_that_verifies_with_the_published_key(built):
 
 
 @needs_build
+def test_build_writes_every_pinned_module_to_the_card_in_manifest_order(built):
+    out, report = built
+    lay = _layout()
+    card = out / "card/pilot"
+    assert json.loads((card / "modules.json").read_text()) == {"modules": ["hello.so", "probe.so", "open_gate.so"]}
+    assert sorted(p.name for p in card.iterdir()) == sorted(["modules.json", *lay["modules"]])
+    for name, spec in lay["modules"].items():
+        assert sha256(card / name) == spec["sha256"] == report["modules"][name]["sha256"]
+
+
+@needs_build
 def test_build_changes_exactly_the_three_members_and_their_two_manifests(built):
     out, report = built
     assert set(report["changed_members"]) == {
