@@ -11,6 +11,7 @@
  *   record <0|1> <offset> <hex> bytes of the NTSC (0) or PAL (1) stored record
  *   mode <text>                 mode.txt's content (no "mode" line: mode.txt is absent)
  *   dial <n>                    native_mode() reads movie for its first n calls, then stills
+ *   heal <n>                    the last seed's bytes go back to what they were at native_mode call n (from try n on)
  *   guard <hex>                 what memory_read returns at native_mode (default: stock 6.02's words)
  *   run                         pilot_module_init, wait for the "result=" line, then report
  *
@@ -126,7 +127,9 @@ void *ogm_dlsym(void *library, const char *name)
     return 0;
 }
 
-static unsigned movie_calls, native_calls;
+static unsigned movie_calls, native_calls, heal_call;
+static unsigned heal_addr, heal_bytes;
+static uint8_t heal_saved[2048];
 static uint32_t dial_value;
 static uint8_t guard[sizeof ogm_native_mode_words];
 
@@ -139,6 +142,7 @@ const volatile uint32_t *ogm_call_native_mode(uintptr_t at)
         exit(1);
     }
     native_calls++;
+    if (heal_call && native_calls == heal_call) memcpy(cp + heal_addr, heal_saved, heal_bytes);
     dial_value = native_calls <= movie_calls ? OG_DIAL_MOVIE : 1u;
     return &dial_value;
 }
@@ -230,7 +234,13 @@ int main(void)
         } else if (!strcmp(word, "seed")) {
             unsigned addr;
             char hex[4096];
-            if (sscanf(arg, "%x %4095s", &addr, hex) == 2 && addr < CP_BYTES) hex_into(cp + addr, hex);
+            if (sscanf(arg, "%x %4095s", &addr, hex) == 2 && addr < CP_BYTES) {
+                heal_addr = addr;
+                heal_bytes = (unsigned)(strlen(hex) / 2);
+                if (heal_bytes > sizeof heal_saved || addr + heal_bytes > CP_BYTES) heal_bytes = 0;
+                memcpy(heal_saved, cp + addr, heal_bytes);
+                hex_into(cp + addr, hex);
+            }
         } else if (!strcmp(word, "record")) {
             unsigned family, offset;
             char hex[4096];
@@ -239,6 +249,8 @@ int main(void)
         } else if (!strcmp(word, "mode")) {
             has_mode = 1;
             snprintf(mode_text, sizeof mode_text, "%s", arg);
+        } else if (!strcmp(word, "heal")) {
+            heal_call = (unsigned)strtoul(arg, 0, 10);
         } else if (!strcmp(word, "dial")) {
             movie_calls = (unsigned)strtoul(arg, 0, 10);
         } else if (!strcmp(word, "guard")) {

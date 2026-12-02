@@ -12,7 +12,8 @@ in this module.
 - At start-up the loader calls the module once. It reads `mode.txt` from its card folder: `4k` or `5.7k` applies that
   mode; `off`, an empty or missing file, or anything else applies nothing and writes nothing.
 - With a mode set, one background thread tries once a second for up to two minutes, waiting while the coprocessor isn't
-  ready or the dial is on movie. It stops at the first success or refusal.
+  ready, the dial is on movie, or a site still holds foreign bytes (at start-up the stored record may not be filled in
+  yet; foreign bytes write nothing). It stops at the first success, or at a non-stock `native_mode`.
 - Before anything else it checks that appFw's dial getter (`native_mode`, `0x28ecdf8`) holds stock 6.02's five
   instructions; if not, it applies nothing.
 - Every site's bytes are read before the first write. A site that holds neither its stock bytes nor an open-gate
@@ -23,8 +24,8 @@ in this module.
 
 Each outcome goes to `pilot/modules/open_gate/module.log` on the card; the last line always starts with
 `result=`:
-`result=ok`, `result=off`, `result=refused` (foreign bytes at a site, no single family's stored record matching, or a
-non-stock `native_mode`), `result=failed` (a write
+`result=ok`, `result=off`, `result=refused` (a non-stock `native_mode`, or foreign bytes at a site / no single
+family's stored record matching for the whole two minutes), `result=failed` (a write
 failed and the touched sites were put back, or putting back failed: cold start), `result=gave_up` (still on movie or
 the coprocessor still not ready after two minutes).
 
@@ -56,7 +57,9 @@ the coprocessor still not ready after two minutes).
   6.02's files as fake camera memory:
   - mode off, missing, empty or unknown: no writes;
   - 4K and 5.7K, NTSC and PAL: exactly the preset's writes in order, step 1 first (296 and 405 DMA/`libmpr` writes);
-  - a foreign byte at the last site, or a non-stock `native_mode`: zero writes and a `result=refused` line;
+  - a non-stock `native_mode`: zero writes and an immediate `result=refused` line;
+  - a foreign byte at a site: retried for the window, zero writes, then `result=refused`; the same byte turning stock
+    on the third try applies the preset then;
   - dial on movie: retries, logs the wait once, gives up after the window; back on stills it applies on the next try.
 - `tests/test_card_loader.py`: `open_gate.so` builds reproducibly with the pinned Zig, exports only
   `pilot_module_init`, needs only `libc`, `libdl` and `libpthread`, and uses no symbol newer than GLIBC_2.17.

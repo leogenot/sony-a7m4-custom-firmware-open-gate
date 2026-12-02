@@ -6,8 +6,8 @@
  *   - pilot_module_init reads mode.txt from the module's card directory (X:/pilot/modules/open_gate/): "off", "4k"
  *     or "5.7k". Absent, empty or anything else is off, and off writes nothing.
  *   - With a mode set, init starts one detached thread and returns. The thread retries every second while the
- *     coprocessor is not ready or the dial is on movie, stops on success or on a refusal, and gives up after two
- *     minutes. Every outcome goes to the module log; the last line always starts with "result=".
+ *     coprocessor is not ready, the dial is on movie or a site still holds foreign bytes (which writes nothing), stops
+ *     on success, and gives up after two minutes; bytes still foreign then are a refusal. Every outcome goes to the module log; the last line always starts with "result=".
  *   - The dial comes from appFw's native_mode() at its stock 6.02 address. It is called only after memory_read shows
  *     its five instructions are stock 6.02's; otherwise nothing is applied.
  *   - Memory access and the order of work are beta's, unchanged: native/open-gate/og_mem.c and og_reconcile.c,
@@ -156,6 +156,7 @@ static void *apply(void *arg)
     for (unsigned tries = 1;; tries++) {
         const volatile uint32_t *dial = ogm_call_native_mode(at);
         const char *wait;
+        int foreign = 0;
         if (dial && *dial == OG_DIAL_MOVIE) {
             wait = "dial on movie";
         } else {
@@ -164,22 +165,22 @@ static void *apply(void *arg)
                 say("result=ok mode=%s tries=%u", mode_name(mode), tries);
                 return 0;
             }
-            if (s == OG_FOREIGN) {
-                say("result=refused mode=%s: foreign bytes at a site, or no single family's stored record matches; "
-                    "nothing written", mode_name(mode));
-                return 0;
-            }
+            /* Foreign bytes write nothing, so they are retried like "not ready": at start-up the stored record may
+             * not be filled in yet. Bytes still foreign when the window ends are a refusal. */
             if (s == OG_IO || s == OG_UNDO_FAILED) {
                 say("result=failed mode=%s status=%d: %s", mode_name(mode), (int)s,
                     s == OG_IO ? "a read or write failed; touched sites put back" : "undo failed; cold boot needed");
                 return 0;
             }
-            wait = "coprocessor not ready";
+            foreign = s == OG_FOREIGN;
+            wait = foreign ? "foreign bytes at a site, or no single family's stored record matches"
+                           : "coprocessor not ready";
         }
         if (wait != last) say("waiting mode=%s: %s (try %u)", mode_name(mode), wait, tries);
         last = wait;
         if (now_ms() - start >= OGM_WINDOW_MS) {
-            say("result=gave_up mode=%s after %u tries over %u ms: %s", mode_name(mode), tries, OGM_WINDOW_MS, wait);
+            say("result=%s mode=%s after %u tries over %u ms: %s",
+                foreign ? "refused" : "gave_up", mode_name(mode), tries, OGM_WINDOW_MS, wait);
             return 0;
         }
         struct timespec pause = {OGM_RETRY_MS / 1000u, (long)(OGM_RETRY_MS % 1000u) * 1000000l};

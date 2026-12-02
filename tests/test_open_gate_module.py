@@ -265,8 +265,10 @@ def test_emu_a_foreign_site_byte_means_zero_writes(emu, module, stock):
     foreign = bytes([run.old[0] ^ 0xff]) + run.old[1:]
     assert foreign not in {r.new for p in module.presets for r in p.runs if (r.space, r.addr) == (run.space, run.addr)}
     out = _simulate(emu, module, stock, Family.PAL, ["mode 5.7k", f"seed {run.addr:#x} {foreign.hex()}"])
-    assert out["log"][-1].startswith("result=refused mode=5.7k: foreign bytes at a site")
-    assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 1
+    assert out["log"][-1].startswith("result=refused mode=5.7k after ")
+    assert out["log"][-1].endswith("foreign bytes at a site, or no single family's stored record matches")
+    assert out["writes"] == [] and out["diffs"] == {}                        # retried for the window, never written
+    assert 3 <= out["calls"] <= WINDOW_MS // RETRY_MS + 2
 
 
 def test_emu_a_non_stock_native_mode_means_no_call_and_zero_writes(emu, module, stock):
@@ -275,6 +277,16 @@ def test_emu_a_non_stock_native_mode_means_no_call_and_zero_writes(emu, module, 
     out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", f"guard {changed.hex()}"])
     assert out["log"][-1].startswith("result=refused mode=4k: native_mode is not stock 6.02's")
     assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 0
+
+
+def test_emu_foreign_bytes_that_turn_stock_later_still_apply(emu, module, stock):
+    """At start-up a site may not hold its stock bytes yet; foreign bytes write nothing, so the module retries."""
+    run = next(r for p in module.presets for r in p.runs if r.space is Space.CP)
+    foreign = bytes([run.old[0] ^ 0xff]) + run.old[1:]
+    out = _simulate(emu, module, stock, Family.PAL, ["mode 4k", f"seed {run.addr:#x} {foreign.hex()}", "heal 3"])
+    writes, diffs = _expected(module, Mode.UHD_32, Family.PAL, out["records"])
+    assert out["log"][-1] == "result=ok mode=4k tries=3"
+    assert out["writes"] == writes and out["diffs"] == diffs
 
 
 def test_emu_dial_on_movie_retries_then_gives_up(emu, module, stock):
