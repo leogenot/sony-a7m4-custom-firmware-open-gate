@@ -10,7 +10,6 @@ The output directory gets BODYDATA.DAT, verification.json (evidence) and work/ (
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import io
 import json
 import struct
@@ -471,23 +470,12 @@ def _changed_regions(a: bytes, b: bytes, gap: int = 256) -> list[dict]:
     return [{"offset": hex(s), "bytes": e - s, "changed": n} for s, e, n in regions]
 
 
-def _audit(dat: Path, plain: Path, public_pem: bytes, marker: bytes) -> dict:
-    """tools/verify_sd_package.py's independent audit, as {"passed": True, ...} or {"passed": False, "error": ...}."""
-    spec = importlib.util.spec_from_file_location("verify_sd_package", _ROOT / "tools/verify_sd_package.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    try:
-        return {"passed": True} | module.verify(dat, plain, public_pem, marker)
-    except ValueError as error:
-        return {"passed": False, "error": str(error)}
-
-
 def build(args: argparse.Namespace) -> dict:
     """decode -> check_stock -> DmmCfg.bin -> compile_module -> compose_ap -> 68 string banks -> ext_replace -> sums ->
     encode -> resign."""
     from cryptography.hazmat.primitives import serialization
     from dissect.extfs import ExtFS
-    from .firmware import decode, encode, exact, ext_replace, tar_index, update_sum
+    from .firmware import _audit, decode, encode, exact, ext_replace, tar_index, update_sum
     from .offline import resign
     lay = _layout()
     output = Path(args.output)

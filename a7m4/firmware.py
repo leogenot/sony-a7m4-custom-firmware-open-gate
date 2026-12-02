@@ -22,6 +22,7 @@ from .offline import prefix_crc, resign, ufu_layout
 from .patching import Updater
 from .sd_templates import template_changes
 
+_ROOT = Path(__file__).resolve().parents[1]
 OFFICIAL_SHA256 = "ad6df47a0a93a46336b9920a0d8891d0c766f8c96fa68ebda8685f6c21621188"
 PLAIN_SHA256 = "4fd810b8d20ea239e0df01aded90687baef1ca2c8df208a7f58c4989f85799c3"
 # Publicly researched CXD90057 container-format constants, not signing keys.
@@ -297,6 +298,18 @@ def _changed_members(original: Path, plain: Path, index: Mapping[str, tuple[int,
     return changed
 
 
+def _audit(dat: Path, plain: Path, public_pem: bytes, marker: bytes) -> dict:
+    """tools/verify_sd_package.py's independent audit, as {"passed": True, ...} or {"passed": False, "error": ...}."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("verify_sd_package", _ROOT / "tools/verify_sd_package.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        return {"passed": True} | module.verify(dat, plain, public_pem, marker)
+    except ValueError as error:
+        return {"passed": False, "error": str(error)}
+
+
 def repack(source: Path, output: Path, *, expect: tuple[str, str], private_key: Path, public_key: Path,
            edit: Callable[[Read], Mapping[str, bytes]]) -> dict:
     """One package round trip: decode `source` (its DAT and plaintext SHA-256 must equal `expect`), apply `edit`'s
@@ -304,7 +317,6 @@ def repack(source: Path, output: Path, *, expect: tuple[str, str], private_key: 
     encode, sign with `private_key`, decode again and audit with tools/verify_sd_package.py. Writes
     `output`/BODYDATA.DAT and returns the evidence dict."""
     from cryptography.hazmat.primitives import serialization
-    from .open_gate import _audit
     source, output = Path(source), Path(output)
     require(not output.exists(), "EXISTS", "Choose a new output directory")
     require(sha256(source) == expect[0], "BASELINE", f"{source.name} is not the expected package")
