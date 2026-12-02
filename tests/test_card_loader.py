@@ -15,12 +15,7 @@ from pathlib import Path
 
 import pytest
 
-import hashlib
-from a7m4.common import ToolError, sha256
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
+from a7m4.common import ToolError, digest, sha256
 from a7m4.card_loader import Native, _layout, build, compile_native, compose_hook
 from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
@@ -129,7 +124,7 @@ def test_repack_changes_only_the_edited_members_and_their_manifest(tmp_path):
     assert not (tmp_path / "out/work/original.bin").exists()
 
 
-def test_repack_refuses_another_source_an_existing_output_and_a_foreign_key(tmp_path):
+def test_repack_refuses_another_source_and_an_existing_output(tmp_path):
     fake = tmp_path / "fake.DAT"
     fake.write_bytes(b"not a package")
     with pytest.raises(ToolError) as error:
@@ -179,13 +174,12 @@ def native(tmp_path_factory):
 def test_compile_native_matches_its_pins_and_stays_within_the_camera_limits(native):
     lay = _layout()
     assert isinstance(native, Native)
-    import hashlib
-    assert hashlib.sha256(native.island).hexdigest() == lay["island"]["sha256"]
-    assert hashlib.sha256(native.loader).hexdigest() == lay["loader"]["sha256"]
+    assert digest(native.island) == lay["island"]["sha256"]
+    assert digest(native.loader) == lay["loader"]["sha256"]
     assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so"}
     assert list(native.modules) == list(lay["modules"])          # modules.json order
     for name, data in native.modules.items():
-        assert hashlib.sha256(data).hexdigest() == lay["modules"][name]["sha256"]
+        assert digest(data) == lay["modules"][name]["sha256"]
 
 
 @needs_zig
@@ -316,7 +310,7 @@ def test_build_appfw_differs_from_stock_only_at_the_branch_island_and_sizes(buil
 def test_build_usr_reopens_with_only_appfw_changed_and_pilot_so_added(built):
     import io
     from dissect.extfs import ExtFS
-    from a7m4.firmware import decode, exact, tar_index
+    from a7m4.firmware import _ext_tree, exact, tar_index
     out, report = built
     lay = _layout()
     plain = out / "work/plain.bin"                       # repack leaves the edited plaintext here
@@ -327,24 +321,10 @@ def test_build_usr_reopens_with_only_appfw_changed_and_pilot_so_added(built):
         p15 = exact(stream, size)
     ext = ExtFS(io.BytesIO(p15))
     loader = ext.get("lib/pilot.so").open().read()
-    assert sha256_bytes(loader) == lay["loader"]["sha256"]
+    assert digest(loader) == lay["loader"]["sha256"]
     # every stock /usr file byte-identical except appFw.so (and the new pilot.so)
     stock = ExtFS(io.BytesIO(STOCK_NFLASHA15.read_bytes()))
-    import stat as _stat
-    def files(fs):
-        out, pending = {}, [("", fs.root)]
-        while pending:
-            prefix, d = pending.pop()
-            for node in d.iterdir():
-                if node.filename in (".", ".."):
-                    continue
-                p = prefix + node.filename
-                if _stat.S_IFMT(node.inode.i_mode) == _stat.S_IFDIR:
-                    pending.append((p + "/", node))
-                elif _stat.S_IFMT(node.inode.i_mode) in (_stat.S_IFREG, _stat.S_IFLNK):
-                    out[p] = sha256_bytes(node.open().read())
-        return out
-    a, b = files(stock), files(ext)
+    a, b = _ext_tree(stock), _ext_tree(ext)
     assert set(b) - set(a) == {"lib/pilot.so"}
     differing = {p for p in a if a[p] != b.get(p)}
     assert differing == {"lib/appFw.so"}
