@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from a7m4.common import ToolError, sha256
+from a7m4.card_loader import Native, _layout, compile_native
 from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,9 +25,11 @@ OFFICIAL = FIRMWARE / "BODYDATA-6.02.DAT"
 KEYS = ROOT / "keys/published"
 PRIVATE, PUBLIC = KEYS / "A7M4_updater_private.pem", KEYS / "A7M4_updater_public.pem"
 WARM_BOOT, PART_SUM = "0700_part_image/dev/nflasha5", "0701_part_image_sum/part_image.sum"
+ZIG = Path(os.environ.get("CL_ZIG", WORKSPACE / "tools/zig-aarch64-macos-0.15.2/zig"))
 
 needs_e2fsprogs = pytest.mark.skipif(not DEBUGFS.is_file(), reason="e2fsprogs (debugfs, mke2fs) not installed")
 needs_official = pytest.mark.skipif(not OFFICIAL.is_file(), reason=f"Sony's official 6.02 DAT is not at {OFFICIAL}")
+needs_zig = pytest.mark.skipif(not ZIG.is_file(), reason=f"pinned Zig is not at {ZIG}")
 
 
 @pytest.fixture
@@ -148,3 +151,51 @@ def test_repack_refuses_edits_it_cannot_carry(tmp_path, edit, code):
         _repack(tmp_path, edit)
     assert error.value.code == code
     assert not (tmp_path / "out/BODYDATA.DAT").exists()
+
+
+@pytest.fixture(scope="module")
+def native(tmp_path_factory):
+    if not ZIG.is_file():
+        pytest.skip("pinned Zig not available")
+    return compile_native(ZIG, tmp_path_factory.mktemp("native") / "build")
+
+
+@needs_zig
+def test_compile_native_matches_its_pins_and_stays_within_the_camera_limits(native):
+    lay = _layout()
+    assert isinstance(native, Native)
+    import hashlib
+    assert hashlib.sha256(native.island).hexdigest() == lay["island"]["sha256"]
+    assert hashlib.sha256(native.loader).hexdigest() == lay["loader"]["sha256"]
+    assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so"}
+    assert list(native.modules) == list(lay["modules"])          # modules.json order
+    for name, data in native.modules.items():
+        assert hashlib.sha256(data).hexdigest() == lay["modules"][name]["sha256"]
+
+
+@needs_zig
+def test_compile_native_island_is_the_five_instructions_and_the_path(native):
+    # adr x0, path ; mov x1, #0x102 ; bl <dlopen stub> ; ldp x29,x30,[sp],#0x10 ; ret ; "/usr/lib/pilot.so"
+    assert native.island[12:16] == bytes.fromhex("fd7bc1a8")      # the displaced epilogue, re-emitted (LE bytes)
+    assert native.island[16:20] == bytes.fromhex("c0035fd6")      # ret
+    assert native.island.endswith(b"/usr/lib/pilot.so" + bytes([0]))
+    assert len(native.island) <= _layout()["appfw"]["island"]["budget_bytes"]
+
+
+@needs_zig
+def test_compile_native_is_reproducible(tmp_path):
+    a = compile_native(ZIG, tmp_path / "a")
+    b = compile_native(ZIG, tmp_path / "b")
+    assert a == b
+
+
+@needs_zig
+def test_compile_native_refuses_a_wrong_zig_and_an_existing_workdir(tmp_path):
+    fake = tmp_path / "zig"
+    fake.write_bytes(b"not zig")
+    with pytest.raises(ToolError) as error:
+        compile_native(fake, tmp_path / "w1")
+    assert error.value.code == "CL_COMPILER"
+    (tmp_path / "w2").mkdir()
+    with pytest.raises(ToolError):
+        compile_native(ZIG, tmp_path / "w2")

@@ -1,0 +1,89 @@
+{
+ "schema": 1,
+ "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules.",
+ "compiler": {
+  "name": "Zig 0.15.2 aarch64-macos (ziglang.org official build; same pin as native/open-gate/layout.json)",
+  "tarball": "zig-aarch64-macos-0.15.2.tar.xz",
+  "sha256": "c65cd34917923f575448cc0603dd7c2326da0af0e5c323043d090662dcdf351c"
+ },
+ "base_package": {
+  "name": "Sony ILCE-7M4 official 6.02 BODYDATA.DAT",
+  "sha256": "ad6df47a0a93a46336b9920a0d8891d0c766f8c96fa68ebda8685f6c21621188",
+  "plaintext_sha256": "4fd810b8d20ea239e0df01aded90687baef1ca2c8df208a7f58c4989f85799c3"
+ },
+ "updater_package": {
+  "name": "A7M4-ToolKit v0.1.3 BODYDATA.DAT (donor of the unlocked updater nflasha1)",
+  "sha256": "cfb7929594f3f0a770b9fbecaff1269cd945bc0932e3ddbabf73050f8eda475f",
+  "plaintext_sha256": "76f6dba012803a425bc0eac4629c398e21b4d9c89971832b2b820c110f8b9245",
+  "nflasha1_member_sha256": "9ff16ed760217bebdc9ed4c28346b85400336916928ed24d9392445952ea292b",
+  "nflasha1_bytes": 19377152,
+  "trust_evidence": "Inflating boot/initrd.img's SquashFS from v0.1.3's nflasha1 yields exactly keys/published/A7M4_updater_public.pem, and all four updater libraries hold the verifyKey stub 00008052c0035fd6; stock 6.02's nflasha1 holds a different key and no stub. See a7m4/patching.py and the decision log."
+ },
+ "inputs": {
+  "6.02 nflasha15:lib/appFw.so": "1e1b9202eaa69198f20df03dbfdab2f103b206cc4ebcd2e7bd817e6a710018a2",
+  "6.02 0400_updater/dev/nflasha1": "696992b67a8a962b9d5f1a5cf17108b1a5fb4e77d1389a359e7e73ac88c6a103"
+ },
+ "appfw": {
+  "member": "0700_part_image/dev/nflasha15",
+  "path": "lib/appFw.so",
+  "input_sha256": "1e1b9202eaa69198f20df03dbfdab2f103b206cc4ebcd2e7bd817e6a710018a2",
+  "input_bytes": 98212632,
+  "dt_init_va": "0x1714d48",
+  "hook": {
+   "va": "0x1714d54",
+   "word": "fd7bc1a8",
+   "what": "DT_INIT's closing ldp x29, x30, [sp], #0x10; replaced with a B to the island"
+  },
+  "dlopen_stub_va": "0x1716310",
+  "island": {
+   "va": "0x50bba58",
+   "file_offset": "0x50bba58",
+   "budget_bytes": 1280,
+   "what": "zero bytes after PT_LOAD[0] (filesz ends at 0x50bba57; next segment file offset 0x50bc648)"
+  },
+  "pt_load0": {
+   "phdr_file_offset": "0x40",
+   "old_filesz": "0x50bba57",
+   "next_segment_file_offset": "0x50bc648"
+  }
+ },
+ "sources": {
+  "hook.S": "5fcdfe7854c64485c5e44f64c597a4ad634b306d8ebe670efbe4348e193d67b3",
+  "pilot.h": "e4b96b10bc57c4ef11d3d024b5c00a0e3fa126203689cd3b61538310ae1047bc",
+  "pilot_internal.h": "8d876ca94c1b96e935de9a717a331995365c573980dbca148a15958a26025504",
+  "pilot_port.h": "89bc9666f19c2fb370f18a4323fea9f5a84be7f902e852c684d53a92933f3c59",
+  "pilot_entry.c": "e1cafb20490704262fbe6c10e826ff6d45c77b08945c6f2670e607139eba895c",
+  "pilot_fsys.c": "eef160d15e518207fb7a6a2ffeac630c54f3fb18c67c75ef68f3cde7c44b1ee8",
+  "pilot_time.c": "473e4d26e895dcd7682085f99c62602ac0ec3473166786cd158628c7ebd14e12",
+  "pilot_api.c": "53756e104faf11fbe4da0f588b62d4d3c0067cb1d8c41c838bac63aefaa589d1",
+  "pilot_memory.c": "c2a74ec1a088f55aa5984dd1a0386295fa18fe83917589af2b5bd9e0b6d96278",
+  "pilot_cp_mem.c": "9d8208af5b152b614c2c23e9f37d2b8cfb594f7f1342c0551a8eaa34c4849d23",
+  "pilot_module_dir.c": "6fb8ed8aeaba9cfa654f44e291a3c450f9fca7529ef884e8f794dfdfd6a3d7df",
+  "pilot_module_files.c": "285d288b732dd9d8b15ce99512b244068da688d269e6a6d9823111dc4c4e45c8",
+  "pilot_modules.c": "d49273f14ba4dc474732fe01655d638d62caa0e23f843807621171ea8be12d28",
+  "modules/hello/hello.c": "c29712344cb46541abb631eac7331d665f34dc4e1ee2e90f53922ba451e3220c",
+  "modules/probe/probe.c": "466f1decb6a7917ff5605b8ee418f56fea442e3aae9c71df519c372eecdbfe89"
+ },
+ "island": {
+  "bytes": 38,
+  "sha256": "cc726328fb854e4c16685a8b66de4e8ab3671d92fed3527f9de4dcb3f336219a",
+  "what": "hook.S linked at 0x50bba58: adr x0, path; mov x1, #0x102; bl 0x1716310; ldp x29, x30, [sp], #0x10; ret; \"/usr/lib/pilot.so\""
+ },
+ "loader": {
+  "path": "/usr/lib/pilot.so",
+  "bytes": 31064,
+  "sha256": "e70f0126d95d10b82c3dd5f435dd0a8d6c411fd0aa4382db972efc7418555380"
+ },
+ "modules": {
+  "hello.so": {
+   "source": "modules/hello/hello.c",
+   "bytes": 2088,
+   "sha256": "b3362a5c152b3ac1242435a692f2176274a293a9205463f7cc8d1d693a20e6ae"
+  },
+  "probe.so": {
+   "source": "modules/probe/probe.c",
+   "bytes": 3992,
+   "sha256": "9729360edaa9570dde2400292ef905d1f22a79c1d1ba5bed2148a1a7848c2155"
+  }
+ }
+}

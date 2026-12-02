@@ -7,9 +7,39 @@ card under /pilot/. No camera I/O.
 from __future__ import annotations
 
 import argparse
+import io
+import json
+import struct
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from .common import ToolError, digest, require, sha256
+
+_ROOT = Path(__file__).resolve().parents[1]
+_NATIVE = _ROOT / "native/card-loader"
+
+_ISLAND_SRC = "hook.S"
+_LOADER_SRC = ("pilot_entry.c", "pilot_fsys.c", "pilot_time.c", "pilot_api.c", "pilot_memory.c", "pilot_cp_mem.c",
+               "pilot_module_dir.c", "pilot_module_files.c", "pilot_modules.c")
+_HEADERS = ("pilot.h", "pilot_internal.h", "pilot_port.h")
+
+# Freestanding island: no libc, no PIE, fixed VA from the linker script; matches open_gate's module style.
+_ISLAND_CFLAGS = ("-target", "aarch64-freestanding-none", "-mcpu=generic-neon-fp_armv8", "-mgeneral-regs-only",
+                  "-mstrict-align", "-mbranch-protection=none", "-nostdlib", "-static", "-fno-builtin",
+                  "-fno-stack-protector", "-ffreestanding", "-Wall", "-Wextra", "-Werror", "-Wl,-no-pie",
+                  "-Wl,--build-id=none")
+# Shared objects for the camera's glibc: old enough to run on the A7 IV, stripped and build-id-free for reproducibility.
+_SHARED_CFLAGS = ("-target", "aarch64-linux-gnu.2.25", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-s",
+                  "-Wl,--build-id=none")
+# The loader exports only pilot_a6700_get_api (explicit default visibility); hide the rest.
+_LOADER_CFLAGS = _SHARED_CFLAGS + ("-fvisibility=hidden",)
+# Modules must export pilot_module_init, so they keep default visibility.
+_MODULE_CFLAGS = _SHARED_CFLAGS
+
+_ALLOWED_NEEDED = {"libc.so.6", "libdl.so.2", "libpthread.so.0"}
+_MAX_GLIBC = (2, 25)
 
 
 @dataclass(frozen=True)
@@ -19,11 +49,135 @@ class Native:
     modules: Mapping[str, bytes]    # card modules ("hello.so", "probe.so"), in modules.json order
 
 
+def _layout() -> dict:
+    return json.loads((_NATIVE / "layout.json").read_text("utf-8"))
+
+
+def _int(value: str | int) -> int:
+    return value if isinstance(value, int) else int(value, 0)
+
+
+def _check_sources(lay: dict) -> dict:
+    pins = lay["sources"]
+    module_sources = {spec["source"] for spec in lay["modules"].values()}
+    expected = {_ISLAND_SRC, *_LOADER_SRC, *_HEADERS, *module_sources}
+    require(set(pins) == expected, "CL_SOURCE", "layout.json pins a different source set")
+    for name, value in pins.items():
+        actual = sha256(_NATIVE / name)
+        require(actual == value, "CL_SOURCE", f"native/card-loader/{name}: SHA-256 {actual} is not the pinned {value}")
+    return dict(pins)
+
+
+def _run_zig(zig: Path, args, *, cwd: Path) -> None:
+    done = subprocess.run([str(zig), "cc", *args], cwd=str(cwd), capture_output=True)
+    require(done.returncode == 0, "CL_COMPILE",
+            "zig cc failed:\n" + (done.stdout + done.stderr).decode("utf-8", "replace")[-4000:])
+
+
+def _check_shared_elf(data: bytes, *, label: str) -> dict:
+    """Require an AArch64 shared object whose NEEDED, symbol versions and TEXTREL stay within the camera's limits."""
+    from elftools.elf.elffile import ELFFile
+    elf = ELFFile(io.BytesIO(data))
+    require(elf["e_machine"] == "EM_AARCH64" and elf["e_type"] == "ET_DYN", "CL_LINK", f"{label}: not an AArch64 .so")
+    needed, textrel = [], False
+    for seg in elf.iter_segments():
+        if seg["p_type"] != "PT_DYNAMIC":
+            continue
+        for tag in seg.iter_tags():
+            if tag.entry.d_tag == "DT_NEEDED":
+                needed.append(tag.needed)
+            elif tag.entry.d_tag == "DT_TEXTREL" or (tag.entry.d_tag == "DT_FLAGS" and tag.entry.d_val & 0x4):
+                textrel = True
+    require(set(needed) <= _ALLOWED_NEEDED, "CL_LINK", f"{label}: NEEDED {sorted(needed)} outside {sorted(_ALLOWED_NEEDED)}")
+    require(not textrel, "CL_LINK", f"{label}: has text relocations")
+    versions = set()
+    section = elf.get_section_by_name(".gnu.version_r")
+    if section:
+        for _, aux in section.iter_versions():
+            for entry in aux:
+                versions.add(entry.name)
+    for name in versions:
+        require(name.startswith("GLIBC_"), "CL_LINK", f"{label}: non-GLIBC symbol version {name}")
+        require(tuple(int(part) for part in name[len("GLIBC_"):].split(".")) <= _MAX_GLIBC, "CL_LINK",
+                f"{label}: symbol version {name} is newer than GLIBC_{'.'.join(map(str, _MAX_GLIBC))}")
+    exported = {s.name for s in elf.get_section_by_name(".dynsym").iter_symbols()
+                if s.name and s["st_shndx"] != "SHN_UNDEF" and s["st_info"]["bind"] != "STB_LOCAL"}
+    return {"needed": sorted(set(needed)), "glibc_versions": sorted(versions), "exports": exported}
+
+
+def _island_linker_script(lay: dict) -> str:
+    island = lay["appfw"]["island"]
+    va, end = _int(island["va"]), _int(island["va"]) + _int(island["budget_bytes"])
+    return ("ENTRY(island_entry)\nSECTIONS {\n"
+            f" .text {va:#x} : {{ *(.text*) *(.rodata*) }}\n"
+            f" ASSERT(. <= {end:#x}, \"island exceeds its {island['budget_bytes']}-byte budget\")\n"
+            " /DISCARD/ : { *(.eh_frame*) *(.comment*) *(.note*) *(.bss*) *(COMMON) *(.ARM.*) }\n}\n"
+            f"dlopen_stub = {_int(lay['appfw']['dlopen_stub_va']):#x};\n")
+
+
+def _compile_island(zig: Path, lay: dict, workdir: Path) -> bytes:
+    """Link hook.S at the island VA and return its .text; require the entry at the VA, no relocations, no undefined
+    symbols, and the code within budget."""
+    from elftools.elf.elffile import ELFFile
+    script = workdir / "island.ld"
+    script.write_text(_island_linker_script(lay), "utf-8")
+    elf_path = workdir / "island.elf"
+    _run_zig(zig, [*_ISLAND_CFLAGS, "-Wl,-e,island_entry", "-Wl,-T," + str(script), "-I", str(_NATIVE),
+                   str(_NATIVE / _ISLAND_SRC), "-o", str(elf_path)], cwd=workdir)
+    elf = ELFFile(io.BytesIO(elf_path.read_bytes()))
+    require(elf["e_machine"] == "EM_AARCH64", "CL_LINK", "island: not AArch64")
+    text = elf.get_section_by_name(".text")
+    island = text.data()
+    va = _int(lay["appfw"]["island"]["va"])
+    require(text["sh_addr"] == va, "CL_LINK", f"island .text at {text['sh_addr']:#x}, not {va:#x}")
+    symtab = elf.get_section_by_name(".symtab")
+    entry = next((s["st_value"] for s in symtab.iter_symbols() if s.name == "island_entry"), None)
+    require(entry == va, "CL_LINK", "island_entry is not at the island VA")
+    require(not [s.name for s in symtab.iter_symbols() if s.name and s["st_shndx"] == "SHN_UNDEF"], "CL_LINK",
+            "island has undefined symbols")
+    require(not [s for s in elf.iter_sections() if s["sh_type"] in ("SHT_REL", "SHT_RELA") and s["sh_size"]],
+            "CL_LINK", "island needs relocations")
+    require(len(island) <= _int(lay["appfw"]["island"]["budget_bytes"]), "CL_LINK", "island exceeds its budget")
+    return island
+
+
 def compile_native(zig: Path, workdir: Path) -> Native:
     """Build the island (aarch64-freestanding-none), the loader and the modules (aarch64-linux-gnu.2.25, -shared)
     with the pinned Zig, and check each ELF: NEEDED within libc/libdl/libpthread, symbol versions <= GLIBC_2.25,
-    no TEXTREL, pinned sources."""
-    raise NotImplementedError("card loader M1: compile_native")
+    no TEXTREL, pinned sources; every output must match its layout.json pin."""
+    lay = _layout()
+    zig, workdir = Path(zig).resolve(), Path(workdir).resolve()
+    actual = sha256(zig)
+    require(actual == lay["compiler"]["sha256"], "CL_COMPILER", f"Zig binary SHA-256 {actual} is not the pinned one")
+    _check_sources(lay)
+    require(not workdir.exists(), "EXISTS", "Choose a new native build directory")
+    workdir.mkdir(parents=True, exist_ok=False)
+
+    island = _compile_island(zig, lay, workdir)
+    require(digest(island) == lay["island"]["sha256"] and len(island) == lay["island"]["bytes"], "CL_LINK",
+            f"Linked island {digest(island)} is not the pinned build")
+
+    loader_path = workdir / "pilot.so"
+    _run_zig(zig, [*_LOADER_CFLAGS, "-I", str(_NATIVE), *(str(_NATIVE / s) for s in _LOADER_SRC),
+                   "-o", str(loader_path)], cwd=workdir)
+    loader = loader_path.read_bytes()
+    loader_elf = _check_shared_elf(loader, label="pilot.so")
+    require("pilot_a6700_get_api" in loader_elf["exports"], "CL_LINK", "pilot.so does not export pilot_a6700_get_api")
+    require(digest(loader) == lay["loader"]["sha256"] and len(loader) == lay["loader"]["bytes"], "CL_LINK",
+            f"Linked loader {digest(loader)} is not the pinned build")
+
+    modules: dict[str, bytes] = {}
+    for name, spec in lay["modules"].items():
+        out = workdir / name
+        _run_zig(zig, [*_MODULE_CFLAGS, "-I", str(_NATIVE), str(_NATIVE / spec["source"]), "-o", str(out)],
+                 cwd=workdir)
+        data = out.read_bytes()
+        elf = _check_shared_elf(data, label=name)
+        require("pilot_module_init" in elf["exports"], "CL_LINK", f"{name} does not export pilot_module_init")
+        require(digest(data) == spec["sha256"] and len(data) == spec["bytes"], "CL_LINK",
+                f"Linked module {name} {digest(data)} is not the pinned build")
+        modules[name] = data
+    return Native(island=island, loader=loader, modules=modules)
 
 
 def compose_hook(appfw: bytes, island: bytes, layout: dict) -> bytes:
