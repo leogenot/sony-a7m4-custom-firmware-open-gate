@@ -61,7 +61,7 @@ def test_the_guards_are_read_only_and_not_menu_so_s_or_dci_so_s():
     assert taken
     ours = {g.va + i for g in GUARDS for i in range(4 * g.words)}
     assert not taken & ours
-    for source in ("cine_ei_probe.c", "cine_ei_live.h"):
+    for source in ("cine_ei_probe.c", "cine_ei.c", "cine_ei_live.h"):
         code = re.sub(r"/\*.*?\*/", "", (MODULE_DIR / source).read_text("utf-8"), flags=re.S)
         assert "memory_patch" not in code and "cp_mem" not in code, source
 
@@ -159,3 +159,61 @@ def test_emu_probe_without_appfw_reads_nothing(probe, guards):
     out = _run(probe, [*guards, "nobase", "init"])
     assert out["log"] == ["result=refused: appFw.so is not loaded; nothing read"]
     assert out["writes"] == [] and out["patches"] == []
+
+
+@pytest.fixture(scope="module")
+def cine_ei(tmp_path_factory):
+    return _build(tmp_path_factory, "cine_ei.c")
+
+
+OFF = 'result=off: pilot/modules/cine_ei/enable does not hold "on"; nothing read or written'
+
+
+def _nothing_changed(out):
+    assert out["writes"] == [] and out["patches"] == [] and out["diffs"] == [] and out["fuse"] == []
+
+
+@pytest.mark.parametrize("enable", [None, "off", "On", "on please", "1", "on\\non"])
+def test_emu_cine_ei_is_off_unless_enable_holds_exactly_on(cine_ei, guards, enable):
+    start = [] if enable is None else [f"file enable {enable}"]
+    out = _run(cine_ei, [*guards, *start, "init"])
+    assert out["log"] == [OFF]
+    _nothing_changed(out)
+
+
+def test_emu_cine_ei_an_armed_fuse_means_nothing_runs(cine_ei, guards):
+    out = _run(cine_ei, [*guards, "file enable on", "file fuse armed\\n", "init"])
+    assert out["log"] == ["result=refused: the last change didn't finish (fuse armed); delete "
+                          "pilot/modules/cine_ei/fuse to retry"]
+    _nothing_changed(out)
+
+
+def test_emu_cine_ei_a_non_stock_guard_reads_no_bss(cine_ei, guards):
+    lo, data = guards[0].split()[1:]
+    words = bytearray.fromhex(data)
+    words[4 * 6] ^= 0x01                                   # set_inh_status's adrp of the counter page
+    out = _run(cine_ei, [f"appfw {lo} {words.hex()}", *guards[1:], "file enable on", "init"])
+    assert len(out["log"]) == 1 and out["log"][0].startswith("result=refused: appFw.so 0x24d052c holds ")
+    assert out["log"][0].endswith("; nothing written")
+    _nothing_changed(out)
+
+
+@pytest.mark.parametrize("confirmed", [None, "0000000000000000", "the fingerprint plus"])
+def test_emu_cine_ei_refuses_unless_confirmed_holds_the_live_fingerprint(cine_ei, guards, confirmed):
+    fingerprint, _ = _fingerprint(COUNTERS)
+    start = [] if confirmed is None else [f"file confirmed {confirmed.replace('the fingerprint', fingerprint)}"]
+    out = _run(cine_ei, [*guards, *(f"ctr {k} {v}" for k, v in COUNTERS.items()), "file enable  on",
+                         *start, "init"])
+    assert out["log"] == [f"result=refused: pilot/modules/cine_ei/confirmed does not hold the live counters' "
+                          f"fingerprint {fingerprint} (run cine_ei_probe.so and check its log first); nothing written"]
+    _nothing_changed(out)
+
+
+def test_emu_cine_ei_confirmed_still_writes_nothing_until_targets_are_pinned(cine_ei, guards):
+    """Route B's write step waits for the ids the probe's dump settles (methods/19-cine-ei-module, "Route B")."""
+    fingerprint, _ = _fingerprint(COUNTERS)
+    out = _run(cine_ei, [*guards, *(f"ctr {k} {v}" for k, v in COUNTERS.items()), "file enable  on \\n",
+                         f"file confirmed {fingerprint}\\n", "init"])
+    assert out["log"] == [f"result=refused: fingerprint {fingerprint} confirmed, but no param_and_value_id for Log "
+                          "Shooting's Cine EI values is pinned yet (the probe's dump settles them); nothing written"]
+    _nothing_changed(out)
