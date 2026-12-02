@@ -26,4 +26,16 @@ static inline int open_gate_mode_parse(const char *text)
     return OPEN_GATE_MODE_OFF;
 }
 
+/* The most mode.txt bytes open gate reads: Pilot's file read with a 16-byte buffer (NUL included) refuses a longer
+ * file, so open gate treats it as off. A module that reads the file itself reads up to OPEN_GATE_MODE_MAX_BYTES + 1
+ * bytes and passes what it got here. */
+enum { OPEN_GATE_MODE_MAX_BYTES = 15 };
+
+/* `text` holds the `used` bytes read (NUL after them, so its buffer is at least used + 1); longer than open gate reads
+ * is off. */
+static inline int open_gate_mode_from_read(const char *text, size_t used)
+{
+    return used > OPEN_GATE_MODE_MAX_BYTES ? OPEN_GATE_MODE_OFF : open_gate_mode_parse(text);
+}
+
 #endif
