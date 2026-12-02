@@ -37,7 +37,6 @@
 #include "../open_gate_mode.h"
 
 #define FSYS_OPEN_READ 1
-#define MODE_TEXT_MAX 15u   /* open_gate.c reads mode.txt into 16 bytes; longer is off */
 #define SITE_COUNT (sizeof dci_sites / sizeof dci_sites[0])
 
 typedef int (*fsys_open_fn)(const char *path, void **handle_out, int flags);
@@ -170,12 +169,11 @@ static const char *fsys_resolve(void)
     return 0;
 }
 
-
 /* Open gate's mode as open_gate.c reads it (the loader's file read into 16 bytes, then parse_mode): "4k" or "5.7k"
  * with blanks around; absent, unreadable, over 15 bytes or anything else is off (0). Returns its name, or 0 for off. */
 static const char *open_gate_mode(const char *path)
 {
-    char text[MODE_TEXT_MAX + 2] = {0};
+    char text[OPEN_GATE_MODE_MAX_BYTES + 2] = {0};
     void *handle = 0;
     if (fsys.open(path, &handle, FSYS_OPEN_READ) != 0 || !handle) {
         (void)fsys.errnum();   /* a failed Fsys_Open leaves a thread-local PF2 error pair; read it (pilot_fsys.c) */
@@ -184,12 +182,12 @@ static const char *open_gate_mode(const char *path)
     }
     size_t used = 0;
     int count;
-    while (used < MODE_TEXT_MAX + 1 && (count = fsys.read(handle, text + used, MODE_TEXT_MAX + 1 - used)) > 0)
+    while (used < OPEN_GATE_MODE_MAX_BYTES + 1 &&
+           (count = fsys.read(handle, text + used, OPEN_GATE_MODE_MAX_BYTES + 1 - used)) > 0)
         used += (size_t)count;
     (void)fsys.close(handle);
-    if (used > MODE_TEXT_MAX) return 0;
     text[used] = 0;
-    switch (open_gate_mode_parse(text)) {      /* the one copy of open gate's rule */
+    switch (open_gate_mode_from_read(text, used)) {      /* the one copy of open gate's rule */
     case OPEN_GATE_MODE_4K: return "4k";
     case OPEN_GATE_MODE_57K: return "5.7k";
     default: return 0;
