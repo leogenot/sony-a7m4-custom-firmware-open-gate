@@ -298,6 +298,19 @@ def _changed_members(original: Path, plain: Path, index: Mapping[str, tuple[int,
     return changed
 
 
+def _changed_regions(a: bytes, b: bytes, gap: int = 256) -> list[dict]:
+    """Where two same-length files differ: regions [offset, offset + bytes) holding `changed` differing bytes."""
+    import numpy as np
+    changed = np.flatnonzero(np.frombuffer(a, dtype=np.uint8) != np.frombuffer(b, dtype=np.uint8)).tolist()
+    regions: list[list[int]] = []
+    for i in changed:
+        if regions and i - regions[-1][1] <= gap:
+            regions[-1][1], regions[-1][2] = i + 1, regions[-1][2] + 1
+        else:
+            regions.append([i, i + 1, 1])
+    return [{"offset": hex(s), "bytes": e - s, "changed": n} for s, e, n in regions]
+
+
 def _audit(dat: Path, plain: Path, public_pem: bytes, marker: bytes) -> dict:
     """tools/verify_sd_package.py's independent audit, as {"passed": True, ...} or {"passed": False, "error": ...}."""
     import importlib.util

@@ -457,25 +457,12 @@ def apply_file_edits(fat: Fat, edits: Sequence[FileEdit]) -> None:
         require(fat.read(path) == bytes(data), "OG_FAT", f"{path} did not read back")
 
 
-def _changed_regions(a: bytes, b: bytes, gap: int = 256) -> list[dict]:
-    """Where two same-length files differ: regions [offset, offset + bytes) holding `changed` differing bytes."""
-    import numpy as np
-    changed = np.flatnonzero(np.frombuffer(a, dtype=np.uint8) != np.frombuffer(b, dtype=np.uint8)).tolist()
-    regions: list[list[int]] = []
-    for i in changed:
-        if regions and i - regions[-1][1] <= gap:
-            regions[-1][1], regions[-1][2] = i + 1, regions[-1][2] + 1
-        else:
-            regions.append([i, i + 1, 1])
-    return [{"offset": hex(s), "bytes": e - s, "changed": n} for s, e, n in regions]
-
-
 def build(args: argparse.Namespace) -> dict:
     """decode -> check_stock -> DmmCfg.bin -> compile_module -> compose_ap -> 68 string banks -> ext_replace -> sums ->
     encode -> resign."""
     from cryptography.hazmat.primitives import serialization
     from dissect.extfs import ExtFS
-    from .firmware import _audit, decode, encode, exact, ext_replace, tar_index, update_sum
+    from .firmware import _audit, _changed_regions, decode, encode, exact, ext_replace, tar_index, update_sum
     from .offline import resign
     lay = _layout()
     output = Path(args.output)

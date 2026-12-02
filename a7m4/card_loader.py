@@ -259,7 +259,7 @@ def build(args: argparse.Namespace) -> dict:
     import tempfile
     from cryptography.hazmat.primitives import serialization
     from dissect.extfs import ExtFS
-    from .firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, ext_replace, repack
+    from .firmware import OFFICIAL_SHA256, PLAIN_SHA256, _changed_regions, ext_add, ext_replace, repack
     lay = _layout()
     official, updater_from = Path(args.official), Path(args.updater_from)
     output, debugfs = Path(args.output), Path(args.debugfs)
@@ -306,26 +306,13 @@ def build(args: argparse.Namespace) -> dict:
         "loader": {"path": lay["loader"]["path"], "bytes": len(native.loader), "sha256": digest(native.loader)},
         "modules": {name: {"bytes": len(data), "sha256": digest(data)} for name, data in native.modules.items()},
         "appfw": {"input_sha256": digest(appfw_before), "output_sha256": digest(appfw_after),
-                  "changed_regions": _appfw_changes(appfw_before, appfw_after)},
+                  "changed_regions": _changed_regions(appfw_before, appfw_after, gap=64)},
         "updater": {"member_sha256": digest(updater_member), "trust": lay["updater_package"]["trust_evidence"]},
         "card_layout": ["card/pilot/modules.json", *(f"card/pilot/{name}" for name in native.modules)],
         "camera_io": False, "camera_tested": False,
     }
     (output / "verification.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
     return report
-
-
-def _appfw_changes(before: bytes, after: bytes) -> list[dict]:
-    """The contiguous regions where the hooked appFw.so differs from stock: the branch word, the island, the sizes."""
-    regions, run = [], None
-    for i in range(len(before)):
-        if before[i] != after[i]:
-            if run and i - run[1] <= 64:
-                run[1] = i + 1
-            else:
-                run = [i, i + 1]
-                regions.append(run)
-    return [{"offset": hex(s), "bytes": e - s} for s, e in regions]
 
 
 def main() -> None:
