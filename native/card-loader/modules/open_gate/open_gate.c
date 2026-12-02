@@ -20,7 +20,9 @@
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#ifndef OGM_EMU
 #include <link.h>
+#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>

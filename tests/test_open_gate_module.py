@@ -8,6 +8,8 @@ OG_DESIGNS and OG_602_DEV, or keep the workspace layout (../a7iv-open-gate-test,
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -154,3 +156,137 @@ def test_native_mode_guard_is_stock_602_appfw():
     offset = NATIVE_MODE_VA - seg["p_vaddr"] + seg["p_offset"]
     assert data[offset:offset + len(NATIVE_MODE_WORDS)] == NATIVE_MODE_WORDS
     assert NATIVE_MODE_WORDS.endswith(bytes.fromhex("c0035fd6"))       # ret: a leaf that returns the dial pointer
+
+
+# --- Host simulation (Check 3): open_gate.c with beta's og_mem.c and og_reconcile.c over fake camera memory --------
+
+EMU_SRC = _ROOT / "tests/native/open_gate_emu.c"
+CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang")
+RECORD = json.loads(_STORED_RECORD.read_text("utf-8"))
+FAMILY_INDEX = {Family.NTSC: 0, Family.PAL: 1}
+RETRY_MS, WINDOW_MS = 20, 200
+CHAIN = (0x12b9cc0, 0x1d00000, 0x1d02000)   # the record root, and the region the emu's chain and records use
+
+
+@pytest.fixture(scope="module")
+def emu(tmp_path_factory):
+    if not CC:
+        pytest.skip("no C compiler")
+    out = tmp_path_factory.mktemp("open_gate_emu") / "emu"
+    done = subprocess.run([CC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                           "-fno-sanitize-recover=all", "-DOGM_EMU", f"-DOGM_RETRY_MS={RETRY_MS}u",
+                           f"-DOGM_WINDOW_MS={WINDOW_MS}u", "-I", str(_ROOT / "native/card-loader"),
+                           "-I", str(MODULE_DIR), str(EMU_SRC), "-o", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return out
+
+
+@pytest.fixture(scope="module")
+def module():
+    return SiteImage.decode(committed_image())
+
+
+def _simulate(emu, module, stock, family, extra):
+    cp_bytes = len(stock["cpapp-b.bin"])
+    lines = [f"cp {DEV / STOCK['cpapp-b.bin'][0]}", f"avcam {DEV / STOCK['av-cam.bin'][0]}",
+             f"mpr {DEV / STOCK['libmpr.so'][0]}"]
+    for preset in module.presets:                # runtime-only CP sites hold their stock bytes, as on the camera
+        for run in preset.runs:
+            if run.space is Space.CP and run.addr - _CP_IMAGE_VA >= cp_bytes:
+                assert not CHAIN[1] <= run.addr < CHAIN[2] and not CHAIN[0] <= run.addr < CHAIN[0] + 0x40
+                lines.append(f"seed {run.addr:#x} {run.old.hex()}")
+    stored = RECORD["families"][family.value]
+    for offset, byte in zip(stored["offsets_in_record"], bytes.fromhex(stored["old"])):
+        lines.append(f"record {FAMILY_INDEX[family]} {offset} {byte:02x}")
+    done = subprocess.run([str(emu)], input="\n".join([*lines, *extra, "run"]) + "\n", capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    out = {"log": [], "writes": [], "diffs": {}, "calls": None, "records": None}
+    for line in done.stdout.splitlines():
+        kind, _, rest = line.partition(" ")
+        if kind == "log":
+            out["log"].append(rest)
+        elif kind == "w":
+            space, addr, n = rest.split()
+            out["writes"].append((space, int(addr, 16), int(n)))
+        elif kind == "d":
+            space, addr, byte = rest.split()
+            out["diffs"][(space, int(addr, 16))] = int(byte, 16)
+        elif kind == "calls":
+            out["calls"] = int(rest)
+        elif kind == "records":
+            out["records"] = [int(a, 16) for a in rest.split()]
+    assert out["log"] and out["log"][-1].startswith("result="), done.stdout[-3000:]
+    return out
+
+
+def _expected(module, mode, family, records):
+    """The target preset's runs in order: CP and stored-record runs as whole 64-byte DMA lines, libmpr runs as one
+    write each (av-cam.bin is a mapping: no write call, only the bytes); every changed byte at its new value."""
+    preset = next(p for p in module.presets if p.mode is mode and p.family is family)
+    writes, diffs = [], {}
+    for run in preset.runs:
+        if run.space in (Space.CP, Space.CP_DRIVE_RECORD):
+            space, addr = "cp", run.addr if run.space is Space.CP else records[FAMILY_INDEX[family]] + run.addr
+            lo, hi = addr & ~63, (addr + len(run.old) + 63) & ~63
+            writes.append(("cp", lo, hi - lo))
+        else:
+            space, addr = ("mpr" if run.space is Space.MPR else "avcam"), run.addr
+            if run.space is Space.MPR:
+                writes.append(("mpr", addr, len(run.old)))
+        diffs.update({(space, addr + i): new for i, (old, new) in enumerate(zip(run.old, run.new)) if old != new})
+    return writes, diffs
+
+
+@pytest.mark.parametrize("text", [None, "off", "", "garbage", "4K", "5.7K", "4k 5.7k"])
+def test_emu_mode_off_absent_or_unknown_writes_nothing(emu, module, stock, text):
+    out = _simulate(emu, module, stock, Family.NTSC, [] if text is None else [f"mode {text}"])
+    assert out["log"][-1].startswith("result=off")
+    assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 0
+
+
+@pytest.mark.parametrize("mode,text", [(Mode.UHD_32, "4k"), (Mode.K57_32, "5.7k\r")])
+@pytest.mark.parametrize("family", [Family.NTSC, Family.PAL])
+def test_emu_applies_exactly_the_preset_in_order_step1_first(emu, module, stock, mode, text, family):
+    out = _simulate(emu, module, stock, family, [f"mode {text}"])
+    writes, diffs = _expected(module, mode, family, out["records"])
+    assert out["log"][-1].startswith(f"result=ok mode={text.strip()} tries=1"), out["log"]
+    assert out["writes"] == writes
+    assert out["diffs"] == diffs
+    assert out["writes"][:4] == [("cp", 0x1f78700, 64), ("cp", 0x1f78700, 64), ("cp", 0x1f78680, 64),
+                                 ("cp", 0x1f78680, 64)]                       # step 1's four words come first
+    assert out["calls"] == 1
+
+
+def test_emu_a_foreign_site_byte_means_zero_writes(emu, module, stock):
+    """The last CP site of the preset is checked before the first write, so even it blocks every write."""
+    preset = next(p for p in module.presets if p.mode is Mode.K57_32 and p.family is Family.PAL)
+    run = next(r for r in reversed(preset.runs) if r.space is Space.CP)
+    foreign = bytes([run.old[0] ^ 0xff]) + run.old[1:]
+    assert foreign not in {r.new for p in module.presets for r in p.runs if (r.space, r.addr) == (run.space, run.addr)}
+    out = _simulate(emu, module, stock, Family.PAL, ["mode 5.7k", f"seed {run.addr:#x} {foreign.hex()}"])
+    assert out["log"][-1].startswith("result=refused mode=5.7k: a site holds foreign bytes")
+    assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 1
+
+
+def test_emu_a_non_stock_native_mode_means_no_call_and_zero_writes(emu, module, stock):
+    changed = bytearray(NATIVE_MODE_WORDS)
+    changed[5] ^= 0x01
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", f"guard {changed.hex()}"])
+    assert out["log"][-1].startswith("result=refused mode=4k: native_mode is not stock 6.02's")
+    assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 0
+
+
+def test_emu_dial_on_movie_retries_then_gives_up(emu, module, stock):
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", "dial 1000000"])
+    assert out["log"][-1].startswith("result=gave_up mode=4k") and out["log"][-1].endswith("dial on movie")
+    assert out["writes"] == [] and out["diffs"] == {}
+    assert 3 <= out["calls"] <= WINDOW_MS // RETRY_MS + 2
+    assert sum("waiting" in line for line in out["log"]) == 1               # logged once, not once per try
+
+
+def test_emu_dial_back_on_stills_applies_on_a_later_try(emu, module, stock):
+    out = _simulate(emu, module, stock, Family.PAL, ["mode 4k", "dial 2"])
+    writes, diffs = _expected(module, Mode.UHD_32, Family.PAL, out["records"])
+    assert out["log"][-1] == "result=ok mode=4k tries=3"
+    assert out["writes"] == writes and out["diffs"] == diffs and out["calls"] == 3
