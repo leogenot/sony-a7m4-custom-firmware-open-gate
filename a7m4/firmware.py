@@ -13,6 +13,7 @@ import struct
 import tarfile
 import zlib
 
+from collections.abc import Callable, Mapping
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from .common import Assets, digest, require, sha256
 from .fat import Fat
@@ -188,6 +189,24 @@ def ext_replace(image, path, replacement, expected_source):
     require(written == len(replacement), "EXTFS", "Incomplete extent mapping")
     require(ExtFS(io.BytesIO(output)).get(path).open().read() == replacement, "EXTFS", "Reopened file differs")
     return bytes(output)
+
+
+Read = Callable[[str], bytes]   # TAR member name -> its bytes, as decoded from the source DAT
+
+
+def ext_add(image: bytes, path: str, data: bytes, *, debugfs: Path) -> bytes:
+    """Add one new regular file to an ext2 image with e2fsprogs' debugfs, then reopen the result and require every
+    other file to be byte-identical. The image keeps its length."""
+    raise NotImplementedError("card loader M1: ext_add")
+
+
+def repack(source: Path, output: Path, *, expect: tuple[str, str], private_key: Path, public_key: Path,
+           edit: Callable[[Read], Mapping[str, bytes]]) -> dict:
+    """One package round trip: decode `source` (its DAT and plaintext SHA-256 must equal `expect`), apply `edit`'s
+    same-size member replacements, update the partition checksum manifests, require every other member unchanged,
+    encode, sign with `private_key`, decode again and audit with tools/verify_sd_package.py. Writes
+    `output`/BODYDATA.DAT and returns the evidence dict."""
+    raise NotImplementedError("card loader M1: repack")
 
 
 def update_sum(content, changes):
