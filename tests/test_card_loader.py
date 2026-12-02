@@ -13,14 +13,20 @@ from pathlib import Path
 
 import pytest
 
-from a7m4.common import ToolError
-from a7m4.firmware import ext_add
+from a7m4.common import ToolError, sha256
+from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = ROOT.parent
 DEBUGFS = Path(os.environ.get("CL_DEBUGFS", "/opt/homebrew/opt/e2fsprogs/sbin/debugfs"))
+FIRMWARE = Path(os.environ.get("CL_FIRMWARE", WORKSPACE / "firmware"))
+OFFICIAL = FIRMWARE / "BODYDATA-6.02.DAT"
+KEYS = ROOT / "keys/published"
+PRIVATE, PUBLIC = KEYS / "A7M4_updater_private.pem", KEYS / "A7M4_updater_public.pem"
+WARM_BOOT, PART_SUM = "0700_part_image/dev/nflasha5", "0701_part_image_sum/part_image.sum"
 
 needs_e2fsprogs = pytest.mark.skipif(not DEBUGFS.is_file(), reason="e2fsprogs (debugfs, mke2fs) not installed")
+needs_official = pytest.mark.skipif(not OFFICIAL.is_file(), reason=f"Sony's official 6.02 DAT is not at {OFFICIAL}")
 
 
 @pytest.fixture
@@ -83,3 +89,62 @@ def test_ext_add_refuses_a_file_that_does_not_fit(small_ext2):
     with pytest.raises(ToolError) as error:
         ext_add(small_ext2, "lib/big.so", os.urandom(2 << 20), debugfs=DEBUGFS)   # zeros would become holes
     assert error.value.code == "DEBUGFS"
+
+
+def _wbi3(read):
+    old = read(WARM_BOOT)
+    return {WARM_BOOT: b"WBI3" + old[4:]}
+
+
+def _repack(tmp_path, edit, **overrides):
+    args = dict(expect=(OFFICIAL_SHA256, PLAIN_SHA256), private_key=PRIVATE, public_key=PUBLIC, edit=edit)
+    return repack(overrides.pop("source", OFFICIAL), tmp_path / "out", **(args | overrides))
+
+
+@needs_official
+def test_repack_changes_only_the_edited_members_and_their_manifest(tmp_path):
+    report = _repack(tmp_path, _wbi3)
+    assert set(report["changed_members"]) == {WARM_BOOT, PART_SUM}
+    assert report["warm_boot_marker"] == "WBI3" and report["camera_io"] is False
+    assert report["verify_sd_package"]["passed"] and report["verify_sd_package"]["rsa_signature_verified"]
+    assert report["output_sha256"] == sha256(tmp_path / "out/BODYDATA.DAT")
+    assert not (tmp_path / "out/work/original.bin").exists()
+
+
+def test_repack_refuses_another_source_an_existing_output_and_a_foreign_key(tmp_path):
+    fake = tmp_path / "fake.DAT"
+    fake.write_bytes(b"not a package")
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3, source=fake)
+    assert error.value.code == "BASELINE"
+    (tmp_path / "out").mkdir()
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3)
+    assert error.value.code == "EXISTS"
+
+
+@needs_official
+def test_repack_refuses_a_public_key_that_is_not_the_signing_key(tmp_path):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    other = tmp_path / "other.pem"
+    other.write_bytes(rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3, public_key=other)
+    assert error.value.code == "KEY" and not (tmp_path / "out").exists()
+
+
+@needs_official
+@pytest.mark.parametrize("edit, code", [
+    (lambda read: {WARM_BOOT: read(WARM_BOOT) + b"x"}, "SIZE"),
+    (lambda read: {WARM_BOOT: read(WARM_BOOT)}, "DIFF"),
+    (lambda read: {PART_SUM: read(PART_SUM)}, "TAR"),
+    (lambda read: {"0110_backup/no-such-member": b""}, "TAR"),
+    (lambda read: {"0111_backup_sum/backup.sum": bytes(len(read("0111_backup_sum/backup.sum")))}, "MANIFEST"),
+], ids=["resized", "unchanged", "manifest", "missing", "unmanaged"])
+def test_repack_refuses_edits_it_cannot_carry(tmp_path, edit, code):
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, edit)
+    assert error.value.code == code
+    assert not (tmp_path / "out/BODYDATA.DAT").exists()

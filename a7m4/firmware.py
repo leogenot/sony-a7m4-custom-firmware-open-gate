@@ -278,13 +278,97 @@ def ext_add(image: bytes, path: str, data: bytes, *, debugfs: Path) -> bytes:
     return result
 
 
+_MANIFESTS = (("0701_part_image_sum/part_image.sum", "0700_part_image/"), ("0401_updater_sum/updater.sum", "0400_updater/"))
+_WARM_BOOT = "0700_part_image/dev/nflasha5"
+
+
+def _changed_members(original: Path, plain: Path, index: Mapping[str, tuple[int, int]]) -> set[str]:
+    """Names of the TAR members whose bytes differ between two plaintexts with the same layout."""
+    changed = set()
+    with Path(original).open("rb") as old, Path(plain).open("rb") as new:
+        for name, (offset, size) in index.items():
+            old.seek(offset)
+            new.seek(offset)
+            for start in range(0, size, 4 << 20):
+                amount = min(4 << 20, size - start)
+                if exact(old, amount) != exact(new, amount):
+                    changed.add(name)
+                    break
+    return changed
+
+
 def repack(source: Path, output: Path, *, expect: tuple[str, str], private_key: Path, public_key: Path,
            edit: Callable[[Read], Mapping[str, bytes]]) -> dict:
     """One package round trip: decode `source` (its DAT and plaintext SHA-256 must equal `expect`), apply `edit`'s
     same-size member replacements, update the partition checksum manifests, require every other member unchanged,
     encode, sign with `private_key`, decode again and audit with tools/verify_sd_package.py. Writes
     `output`/BODYDATA.DAT and returns the evidence dict."""
-    raise NotImplementedError("card loader M1: repack")
+    from cryptography.hazmat.primitives import serialization
+    from .open_gate import _audit
+    source, output = Path(source), Path(output)
+    require(not output.exists(), "EXISTS", "Choose a new output directory")
+    require(sha256(source) == expect[0], "BASELINE", f"{source.name} is not the expected package")
+    private = serialization.load_pem_private_key(Path(private_key).read_bytes(), None)
+    public_pem = Path(public_key).read_bytes()
+    require(private.public_key().public_numbers() == serialization.load_pem_public_key(public_pem).public_numbers(),
+            "KEY", "Package key differs from updater key")
+    output.mkdir(parents=True)
+    work = output / "work"
+    work.mkdir()
+    plain = work / "plain.bin"
+    initial = decode(source, output=plain)
+    require(initial["plaintext_sha256"] == expect[1], "BASELINE", "Plaintext identity mismatch")
+    index = tar_index(plain)
+    changes: dict[str, tuple[bytes, bytes]] = {}
+    with plain.open("r+b") as stream:
+        def read(name: str) -> bytes:
+            require(name in index, "TAR", f"No member {name}")
+            offset, size = index[name]
+            stream.seek(offset)
+            return exact(stream, size)
+
+        def write(name: str, before: bytes, after: bytes) -> None:
+            offset, size = index[name]
+            require(len(before) == len(after) == size, "SIZE", f"{name} must keep its size ({size} bytes)")
+            stream.seek(offset)
+            stream.write(after)
+            changes[name] = (before, after)
+
+        edits = dict(edit(read))
+        manifests = {manifest for manifest, _ in _MANIFESTS}
+        for name, data in edits.items():
+            require(name in index and name not in manifests, "TAR", f"{name} is not a member the edit may replace")
+            require(any(name.startswith(prefix) for _, prefix in _MANIFESTS), "MANIFEST",
+                    f"{name} is outside the partition images whose checksums repack updates")
+            before = read(name)
+            require(bytes(data) != before, "DIFF", f"The edit leaves {name} unchanged")
+            write(name, before, bytes(data))
+        for manifest, prefix in _MANIFESTS:
+            subset = {key.removeprefix(prefix): value for key, value in changes.items() if key.startswith(prefix)}
+            if subset:
+                old = read(manifest)
+                write(manifest, old, update_sum(old, subset))
+        marker = read(_WARM_BOOT)[:4]
+    require(tar_index(plain) == index, "TAR", "TAR layout changed")
+    # Compare every member to a fresh, independent decoding of the source.
+    original = work / "original.bin"
+    decode(source, output=original)
+    differ = _changed_members(original, plain, index)
+    require(differ == set(changes), "DIFF", "Unexpected changed/unchanged TAR members: "
+            + ", ".join(sorted(differ ^ set(changes))))
+    original.unlink()
+    unsigned = work / "UNSIGNED_DO_NOT_INSTALL.DAT"
+    encoding = encode(source, plain, unsigned)
+    final = output / "BODYDATA.DAT"
+    signing = resign(unsigned, private_key, final)
+    final_decoding = decode(final, compare=plain)
+    audit = _audit(final, plain, public_pem, marker)
+    require(audit["passed"], "AUDIT", f"verify_sd_package fails on the output: {audit.get('error')}")
+    return {"source_sha256": expect[0], "source_plaintext_sha256": expect[1], "output_sha256": sha256(final),
+            "changed_members": {name: {"before_sha256": digest(old), "after_sha256": digest(new), "bytes": len(new)}
+                                for name, (old, new) in sorted(changes.items())},
+            "warm_boot_marker": marker.decode("ascii", "replace"), "encoding": encoding, "signing": signing,
+            "final_decoding": final_decoding, "verify_sd_package": audit, "camera_io": False}
 
 
 def update_sum(content, changes):
