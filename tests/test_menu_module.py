@@ -276,6 +276,14 @@ def test_emu_a_longer_hand_written_mode_txt_leaves_no_tail_without_truncation(em
     assert len(written) == 15 and written.decode().strip() == "4k"
 
 
+def test_emu_a_mode_txt_over_15_bytes_is_reported_not_claimed(emu, seeds):
+    """Without truncation a hand-written 20-byte file stays over open gate's 15-byte read limit, so open gate would read
+    it as off: the commit must say so instead of claiming the mode applies."""
+    out = _run(emu, seeds, [f"file {MODE_TXT} 5.7k_______________x", "init", "get", "set 1", "commit 3274", "get"])
+    assert len(out["files"][MODE_TXT]) == 20 and out["got"] == [0, 0]
+    assert out["log"][-1].startswith("mode=4k written, but open_gate/mode.txt reads back as off: it is over 15 bytes")
+
+
 def test_emu_a_text_maker_that_returns_no_id_leaves_sony_s_texts(emu, seeds):
     _, init, _ = seeds
     out = _run(emu, seeds, ["maketext fail", "init", "get", "get", "set 1", "commit 3274"])

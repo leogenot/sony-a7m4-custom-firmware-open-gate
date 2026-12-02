@@ -73,7 +73,7 @@
   "../open-gate/og.h": "747613c420a0b9af624a3fb0d7cc2fca1343349dc86477427f775b7161fd59ae",
   "../open-gate/og_sys.h": "d9376106c89f29fea29f2d374ef87b5dc30692f10920b5c8e18d7471b9d6db8a",
   "modules/open_gate_mode.h": "904518d6ff110c96d377e73635668751430bed5758330bd80dbe6ceb6680a02d",
-  "modules/menu/menu.c": "84c6b98db285a4bcc215a56149978fa59aad824a9c9dd82d31efe685aa306581",
+  "modules/menu/menu.c": "b2423ad0c62c2c8b105361758c93da0724d93355e003dd57697bd6ccd63e171a",
   "modules/menu/menu_module.h": "61baa003c51de38149fe9d49b0c2cf7c97ebd5f97c8943156faebefb1276df01"
  },
  "island": {
@@ -118,8 +118,8 @@
    "includes": [
     "modules/menu/menu_module.h"
    ],
-   "bytes": 10840,
-   "sha256": "8352b6ad7f9e2a6044108bf2463d762ab966698f3db813d5cd2e238711179bb2"
+   "bytes": 11016,
+   "sha256": "4871388c0e7b97293e4795d60afeb91c41d1da12114f676420ad435d0c08d2ed"
   }
  }
 }

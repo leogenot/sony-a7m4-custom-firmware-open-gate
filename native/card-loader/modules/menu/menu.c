@@ -376,7 +376,15 @@ static uint32_t menu_commit(uint32_t alias)
         say("mode=%s not written: open_gate/mode.txt failed (status %d)", mode_names[value], (int)status);
         return 0;
     }
-    __atomic_store_n(&current, value, __ATOMIC_RELEASE);
+    /* Read it back the way open gate will: the menu can't shrink a file (the loader resolves no Fsys remove or
+     * truncate), so a hand-written mode.txt over 15 bytes stays too long if create doesn't truncate. */
+    uint32_t seen = read_mode();
+    __atomic_store_n(&current, seen, __ATOMIC_RELEASE);
+    if (seen != value) {
+        say("mode=%s written, but open_gate/mode.txt reads back as %s: it is over 15 bytes and wasn't shortened; "
+            "delete it on a computer, then choose again", mode_names[value], mode_names[seen]);
+        return 0;
+    }
     say("mode=%s written to open_gate/mode.txt; applies at the next start", mode_names[value]);
     return 1;
 }
