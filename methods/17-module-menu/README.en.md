@@ -1,7 +1,7 @@
 # Method 17: a menu page for card modules (milestone M3, research)
 
 Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). Built on methods 15 and 16. **No module is
-built yet.** It gets its own planning round (scope, then interfaces) before any code.
+built yet.** Host chosen: the hidden De-Squeeze Display leaf (decision log, 2026-12-02); the map below is checked.
 
 ## Goal
 
@@ -38,16 +38,34 @@ on the camera instead of by editing files on the card.
   base plus the addend, so the swap is checked like open gate's sites, and no instruction changes.
 - The leaf is in RELRO (read-only after start-up). `memory_patch` makes the page writable for the write, then sets the
   segment's own flags back (`RW`), so the page stays writable afterwards.
+- Stock A7 IV hides the leaf: its column-19 flag (+0x52) and each row's (+0x6a) are 0. The kit's `dsqmenu_v7` sets
+  them to 1 to show the item in MENU > Display Option (its custom-key and +0x18/+0x24 sites are for a custom key only).
+- The leaf's title text id is at +0x0 (`0x021c6e17`) and its help at +0xc (`0x021c6e16`).
+- **English text (step 1).** The kit's helper carries a code block (magic `DSQ7`) that makes its labels at run time,
+  from the leaf's callbacks: `dlsym` finds the exported `ux::resmgr::ResourceManager::sys_getInstance`
+  (stock 6.02 `libObj.so` `0x170a5c`, not appFw.so); its seven instructions are checked; the text maker is
+  `sys_getInstance - 0x50a70` (`0x11ffec`, not exported), and its first eight instructions are checked; the instance
+  pointer is read at `sys_getInstance + 0x1606fc`; each label is `maker(*(instance + 0x20), "label", out16)`, which
+  returns a text id with top byte `0x01` (or -1), then written to the row's text (+0x8) and help (+0x10). It is a call
+  (no hook). `out16` (likely a shared pointer that keeps the record alive) must stay valid, so it belongs in the
+  module's static memory, and the call must run on the menu's own thread, as the kit's does.
+- **Callback contract (step 2).** Same as beta's `og_menu.c`: getter `() -> u32` (the value shown), setter
+  `(u32 raw)` (stock writes setting `0x815` at once, so ours must not call it), commit `(u32 alias)` with the row id
+  (stock passes it to `0x1c18368`'s alias lookup). For this leaf, alias = 3273 + value.
 
-## Open (needs a decision before code)
+## Open (what's left to build)
 
-- **Which stock item to give up.** The only proven host is De-Squeeze Display. With the card in, it would set open
-  gate instead and lose its own function (and clash with the kit's `dsqmenu_v7`, which uses the same leaf).
-- **The row labels.** The rows keep Sony's texts ("Off", "1.3x", "2.0x") unless the module makes new text. The kit
-  makes text like "2.25:1" as runtime text records (ids `0x01xxxxxx`) from code in its own helper. That code isn't in
-  our clones (only the built `libJit_level37_dsqmenu_v7.so`), so the call it makes is not mapped yet.
-- **Title and help.** The leaf's title and help stay Sony's ("De-Squeeze Display") for the same reason, so "takes
-  effect at the next start" can't be shown yet.
+- **menu.so.** Not built yet. The design the map supports: at init, one checked batch (fuse armed) shows the leaf
+  (+0x52 and the three rows' +0x6a) and swaps +0x78/+0x80/+0x88 to the module's getter, setter and commit; on the
+  first getter call (the menu thread), make the five texts ("Open Gate", "Off", "4K 3:2", "5.7K 3:2", "Applies at the
+  next start") and swap the title, help and row ids in a second checked batch. Setter stages; commit writes `4k`,
+  `5.7k` or `off` to open gate's `mode.txt`.
+- **Writing open gate's mode.txt from another module.** `PilotApi.file` is scoped to the calling module
+  (`pilot_module_files.c` takes the module name from the table), so it can't write open gate's file. The loader finds
+  `Fsys_Open`/`Write`/`Flush`/`Close` with `dlsym(RTLD_DEFAULT, ...)` (`pilot_fsys.c`), so menu.so can resolve them
+  the same way and write `get_module_dir("open_gate")` + `mode.txt`, copying the loader's write-new-file sequence
+  (`pilot_fsys_write_new_file`, including its reopen-and-flush step). No pilot.h change.
+- **Lazy labels.** The list may show Sony's texts until the leaf's getter first runs (the kit does the same).
 
 ## Checks to prove (draft)
 
