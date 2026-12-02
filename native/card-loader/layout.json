@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option).",
+ "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags).",
  "compiler": {
   "name": "Zig 0.15.2 aarch64-macos (ziglang.org official build; same pin as native/open-gate/layout.json)",
   "tarball": "zig-aarch64-macos-0.15.2.tar.xz",
@@ -74,7 +74,9 @@
   "../open-gate/og_sys.h": "d9376106c89f29fea29f2d374ef87b5dc30692f10920b5c8e18d7471b9d6db8a",
   "modules/open_gate_mode.h": "904518d6ff110c96d377e73635668751430bed5758330bd80dbe6ceb6680a02d",
   "modules/menu/menu.c": "e55113f88d17322f70d9b95eddfdda403c0063121f46b7dfb46e0480852bc2d6",
-  "modules/menu/menu_module.h": "61baa003c51de38149fe9d49b0c2cf7c97ebd5f97c8943156faebefb1276df01"
+  "modules/menu/menu_module.h": "61baa003c51de38149fe9d49b0c2cf7c97ebd5f97c8943156faebefb1276df01",
+  "modules/dci/dci_module.h": "6becec5813810eadcac9de62f770e95b8895694a14c6af25fc127b23ad17ea86",
+  "modules/dci/dci.c": "14e89d83a560d683992c030414bec8a17bf17e60b54ba782529731d06e0006bb"
  },
  "island": {
   "bytes": 38,
@@ -121,6 +123,14 @@
    ],
    "bytes": 11032,
    "sha256": "8bcd4a935bc091d3827fc8e0a9b6da755fd85ec9cdcac82e48b87c2aeadeb9b1"
+  },
+  "dci.so": {
+   "source": "modules/dci/dci.c",
+   "includes": [
+    "modules/dci/dci_module.h"
+   ],
+   "bytes": 7728,
+   "sha256": "72513de2ef2de1edf0efe5900a266403184e18540cdffbaed61891992f6f9445"
   }
  }
 }
