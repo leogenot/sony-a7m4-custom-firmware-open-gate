@@ -41,6 +41,7 @@
 #pragma GCC visibility push(hidden)
 
 #include "menu_module.h"
+#include "../open_gate_mode.h"
 
 #define FSYS_OPEN_READ 1
 #define FSYS_OPEN_CREATE 0xE
@@ -263,9 +264,8 @@ static void fsys_consume_error(void)
     (void)fsys.inerrnum();
 }
 
-static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
-/* open_gate.c's parse_mode: "4k" or "5.7k" with blanks around; anything else (absent, garbage, too long) is off. */
+/* mode.txt as open gate reads it (modules/open_gate_mode.h): "4k" or "5.7k"; absent, garbage or too long is off. */
 static uint32_t read_mode(void)
 {
     char text[MODE_TEXT_MAX + 2] = {0};
@@ -281,13 +281,7 @@ static uint32_t read_mode(void)
     (void)fsys.close(handle);
     if (used > MODE_TEXT_MAX) return 0;
     text[used] = 0;
-    const char *start = text;
-    while (blank(*start)) start++;
-    size_t n = strlen(start);
-    while (n && blank(start[n - 1])) n--;
-    if (n == 2 && !memcmp(start, "4k", 2)) return 1;
-    if (n == 4 && !memcmp(start, "5.7k", 4)) return 2;
-    return 0;
+    return (uint32_t)open_gate_mode_parse(text);   /* 0 off, 1 4k, 2 5.7k: the menu's row values */
 }
 
 static PilotStatus write_mode(uint32_t value)
