@@ -1,4 +1,4 @@
-# Method 16: open gate as a card module (milestone M2, not started)
+# Method 16: open gate as a card module (milestone M2, in progress)
 
 Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). Built on method 15: the stock 6.02 package
 with the start-up hook and `/usr/lib/pilot.so`. **Nothing here is built yet.** This note fixes the scope the milestone
@@ -19,6 +19,18 @@ The open gate modes beta-0.2 ships (4K 3:2 3840x2560 and 5.7K 3:2 5760x3840, NTS
   record a firmware version, so they must be checked against stock 6.02's `appFw.so` before reuse.
 - The loader gives a module `memory_read` and `memory_patch` (compare-and-swap on `appFw.so`'s mapped pages) through
   `PilotApi`, and `dlopen` relocates the module, so it holds no fixed addresses of its own.
+
+## Verified on the Mac (2026-12-02)
+
+- Stock 6.02's `CPAPP-B.BIN`, `av-cam.bin` and `libmpr.so` are not v0.1.3's files (different SHA-256; only
+  `DMMCFG.BIN` is the same). Still, every file-backed site of beta's four presets (4K and 5.7K 3:2, NTSC and PAL) holds
+  its old bytes in stock 6.02's files: `tests/test_open_gate_module.py`. The stored-record runs and the few CP runs past
+  the loaded `CPAPP-B.BIN` image exist only in RAM; the module checks them before writing.
+- Step 1 (`dmmwb4688_v1`) was a build-time `DMMCFG.BIN` edit in beta. The M1 package keeps `nflasha8` stock, so the
+  module writes the kit's own CP RAM addresses for the same four words (`0x1f786a0`..`0x1f7871c`), as the kit does on
+  stock 6.02. Their old values are in 6.02's `DMMCFG.BIN` at the design's file offsets.
+- Beta's dial getter (`native_mode`, appFw `0x28ecdf8`) and `dlsym` (`0x17166a0`) have no name in stock 6.02's
+  `.dynsym`. The module calls libdl's `dlsym` directly; the dial getter is an open decision.
 
 ## Questions for its planning round
 
