@@ -5,16 +5,22 @@ The package tests need Sony's official 6.02 DAT and Erlla's v0.1.3 DAT (not in t
 e2fsprogs. Set CL_FIRMWARE (directory holding BODYDATA-6.02.DAT and BODYDATA-custom-v0.1.3.DAT), CL_ZIG and CL_DEBUGFS,
 or keep the workspace layout (../firmware, ../tools/zig-aarch64-macos-0.15.2/zig, Homebrew's e2fsprogs).
 """
+import argparse
+import json
 import os
-import shutil
 import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 
+import hashlib
 from a7m4.common import ToolError, sha256
-from a7m4.card_loader import Native, _layout, compile_native, compose_hook
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+from a7m4.card_loader import Native, _layout, build, compile_native, compose_hook
 from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,17 +28,22 @@ WORKSPACE = ROOT.parent
 DEBUGFS = Path(os.environ.get("CL_DEBUGFS", "/opt/homebrew/opt/e2fsprogs/sbin/debugfs"))
 FIRMWARE = Path(os.environ.get("CL_FIRMWARE", WORKSPACE / "firmware"))
 OFFICIAL = FIRMWARE / "BODYDATA-6.02.DAT"
+UPDATER_FROM = FIRMWARE / "BODYDATA-custom-v0.1.3.DAT"
 KEYS = ROOT / "keys/published"
 PRIVATE, PUBLIC = KEYS / "A7M4_updater_private.pem", KEYS / "A7M4_updater_public.pem"
 WARM_BOOT, PART_SUM = "0700_part_image/dev/nflasha5", "0701_part_image_sum/part_image.sum"
 AP15 = "0700_part_image/dev/nflasha15"
 APPFW = WORKSPACE / "unpacked/BODYDATA-6.02/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/lib/appFw.so"
+STOCK_NFLASHA15 = WORKSPACE / "unpacked/BODYDATA-6.02/firmware.tar_unpacked/0700_part_image/dev/nflasha15"
 ZIG = Path(os.environ.get("CL_ZIG", WORKSPACE / "tools/zig-aarch64-macos-0.15.2/zig"))
 
 needs_e2fsprogs = pytest.mark.skipif(not DEBUGFS.is_file(), reason="e2fsprogs (debugfs, mke2fs) not installed")
 needs_official = pytest.mark.skipif(not OFFICIAL.is_file(), reason=f"Sony's official 6.02 DAT is not at {OFFICIAL}")
 needs_zig = pytest.mark.skipif(not ZIG.is_file(), reason=f"pinned Zig is not at {ZIG}")
 needs_appfw = pytest.mark.skipif(not APPFW.is_file(), reason=f"unpacked stock appFw.so is not at {APPFW}")
+needs_build = pytest.mark.skipif(
+    not (OFFICIAL.is_file() and UPDATER_FROM.is_file() and ZIG.is_file() and DEBUGFS.is_file()),
+    reason="end-to-end build needs both DATs, the pinned Zig and e2fsprogs")
 
 
 @pytest.fixture
@@ -255,3 +266,94 @@ def test_compose_hook_refuses_a_non_stock_appfw(native):
     with pytest.raises(ToolError) as error:
         compose_hook(bytes(bad), native.island, _layout())
     assert error.value.code in ("CL_HOOK",)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    if not (OFFICIAL.is_file() and UPDATER_FROM.is_file() and ZIG.is_file() and DEBUGFS.is_file()):
+        pytest.skip("end-to-end build inputs not available")
+    out = tmp_path_factory.mktemp("build") / "out"
+    args = argparse.Namespace(official=OFFICIAL, updater_from=UPDATER_FROM, zig=ZIG, debugfs=DEBUGFS,
+                              private_key=PRIVATE, public_key=PUBLIC, output=out)
+    report = build(args)
+    return out, report
+
+
+@needs_build
+def test_build_outputs_a_package_that_verifies_with_the_published_key(built):
+    out, report = built
+    assert (out / "BODYDATA.DAT").is_file()
+    assert report["verify_sd_package"]["passed"] and report["verify_sd_package"]["rsa_signature_verified"]
+    assert report["warm_boot_marker"] == "WBI3"
+    assert report["camera_io"] is False and report["camera_tested"] is False
+    data = json.loads((out / "verification.json").read_text())
+    assert data["output_sha256"] == sha256(out / "BODYDATA.DAT")
+
+
+@needs_build
+def test_build_changes_exactly_the_three_members_and_their_two_manifests(built):
+    out, report = built
+    assert set(report["changed_members"]) == {
+        AP15, "0400_updater/dev/nflasha1", WARM_BOOT, PART_SUM, "0401_updater_sum/updater.sum",
+    }
+    assert _layout()["appfw"]["member"] == AP15
+
+
+@needs_build
+def test_build_appfw_differs_from_stock_only_at_the_branch_island_and_sizes(built):
+    out, report = built
+    lay = _layout()
+    assert report["appfw"]["input_sha256"] == lay["appfw"]["input_sha256"]
+    offsets = {int(r["offset"], 16) for r in report["appfw"]["changed_regions"]}
+    hook = int(lay["appfw"]["hook"]["va"], 0)
+    island_off = int(lay["appfw"]["island"]["file_offset"], 0)
+    assert hook in offsets and island_off in offsets and 0x40 + 0x20 in offsets
+    assert len(report["appfw"]["changed_regions"]) == 3
+
+
+@needs_build
+def test_build_usr_reopens_with_only_appfw_changed_and_pilot_so_added(built):
+    import io
+    from dissect.extfs import ExtFS
+    from a7m4.firmware import decode, exact, tar_index
+    out, report = built
+    lay = _layout()
+    plain = out / "work/plain.bin"                       # repack leaves the edited plaintext here
+    index = tar_index(plain)
+    with plain.open("rb") as stream:
+        off, size = index[AP15]
+        stream.seek(off)
+        p15 = exact(stream, size)
+    ext = ExtFS(io.BytesIO(p15))
+    loader = ext.get("lib/pilot.so").open().read()
+    assert sha256_bytes(loader) == lay["loader"]["sha256"]
+    # every stock /usr file byte-identical except appFw.so (and the new pilot.so)
+    stock = ExtFS(io.BytesIO(STOCK_NFLASHA15.read_bytes()))
+    import stat as _stat
+    def files(fs):
+        out, pending = {}, [("", fs.root)]
+        while pending:
+            prefix, d = pending.pop()
+            for node in d.iterdir():
+                if node.filename in (".", ".."):
+                    continue
+                p = prefix + node.filename
+                if _stat.S_IFMT(node.inode.i_mode) == _stat.S_IFDIR:
+                    pending.append((p + "/", node))
+                elif _stat.S_IFMT(node.inode.i_mode) in (_stat.S_IFREG, _stat.S_IFLNK):
+                    out[p] = sha256_bytes(node.open().read())
+        return out
+    a, b = files(stock), files(ext)
+    assert set(b) - set(a) == {"lib/pilot.so"}
+    differing = {p for p in a if a[p] != b.get(p)}
+    assert differing == {"lib/appFw.so"}
+
+
+@needs_build
+def test_build_is_reproducible(tmp_path):
+    def run(name):
+        args = argparse.Namespace(official=OFFICIAL, updater_from=UPDATER_FROM, zig=ZIG, debugfs=DEBUGFS,
+                                  private_key=PRIVATE, public_key=PUBLIC, output=tmp_path / name)
+        build(args)
+        return (tmp_path / name / "BODYDATA.DAT").read_bytes()
+    assert run("a") == run("b")

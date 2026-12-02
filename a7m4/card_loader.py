@@ -229,8 +229,116 @@ def compose_hook(appfw: bytes, island: bytes, layout: dict) -> bytes:
     return result
 
 
+_AP15 = "0700_part_image/dev/nflasha15"
+_UPDATER = "0400_updater/dev/nflasha1"
+_WARM_BOOT = "0700_part_image/dev/nflasha5"
+
+
+def _updater_member(updater_from: Path, scratch: Path, lay: dict) -> bytes:
+    """Decode the v0.1.3 DAT and return its unlocked updater nflasha1 member, checked against its pin."""
+    from .firmware import decode, exact, tar_index
+    up = lay["updater_package"]
+    require(sha256(updater_from) == up["sha256"], "BASELINE", "The --updater-from DAT is not A7M4-ToolKit v0.1.3's")
+    plain = scratch / "updater_plain.bin"
+    initial = decode(updater_from, output=plain)
+    require(initial["plaintext_sha256"] == up["plaintext_sha256"], "BASELINE", "v0.1.3 plaintext identity mismatch")
+    index = tar_index(plain)
+    with plain.open("rb") as stream:
+        offset, size = index[_UPDATER]
+        stream.seek(offset)
+        member = exact(stream, size)
+    require(digest(member) == up["nflasha1_member_sha256"] and len(member) == up["nflasha1_bytes"], "BASELINE",
+            "v0.1.3's updater member is not the pinned one")
+    return member
+
+
 def build(args: argparse.Namespace) -> dict:
     """compile_native -> firmware.repack(official, edit) with edit = compose_hook -> ext_replace(appFw.so) ->
     ext_add(pilot.so) -> v0.1.3's nflasha1 (--updater-from, pinned) -> nflasha5 WBI2 -> WBI3. Writes BODYDATA.DAT,
     card/pilot/ (modules.json and the modules) and verification.json, and returns the report."""
-    raise NotImplementedError("card loader M1: build")
+    import tempfile
+    from cryptography.hazmat.primitives import serialization
+    from dissect.extfs import ExtFS
+    from .firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, ext_replace, repack
+    lay = _layout()
+    official, updater_from = Path(args.official), Path(args.updater_from)
+    output, debugfs = Path(args.output), Path(args.debugfs)
+    require(not output.exists(), "EXISTS", "Choose a new output directory")
+    require(sha256(official) == OFFICIAL_SHA256, "BASELINE", "Only the exact official A7M4 6.02 DAT is supported")
+    private = serialization.load_pem_private_key(Path(args.private_key).read_bytes(), None)
+    public_pem = Path(args.public_key).read_bytes()
+    require(private.public_key().public_numbers() == serialization.load_pem_public_key(public_pem).public_numbers(),
+            "KEY", "Package key differs from updater key")
+
+    appfw_pin = lay["appfw"]["input_sha256"]
+    with tempfile.TemporaryDirectory(prefix="a7m4-card-loader-") as temp:
+        scratch = Path(temp)
+        native = compile_native(args.zig, scratch / "native")
+        updater_member = _updater_member(updater_from, scratch, lay)
+        appfw_before = appfw_after = None
+
+        def edit(read):
+            nonlocal appfw_before, appfw_after
+            p15 = read(_AP15)
+            appfw_before = ExtFS(io.BytesIO(p15)).get("lib/appFw.so").open().read()
+            require(digest(appfw_before) == appfw_pin, "BASELINE", "nflasha15's appFw.so is not stock 6.02's")
+            appfw_after = compose_hook(appfw_before, native.island, lay)
+            p15 = ext_replace(p15, "lib/appFw.so", appfw_after, appfw_pin)
+            p15 = ext_add(p15, "lib/pilot.so", native.loader, debugfs=debugfs)
+            stock_updater = read(_UPDATER)
+            require(len(updater_member) == len(stock_updater), "SIZE",
+                    "v0.1.3's updater must match stock's partition size")
+            warm = read(_WARM_BOOT)
+            require(warm[:4] == b"WBI2", "BASELINE", "Unexpected warm-boot marker; expected WBI2")
+            return {_AP15: p15, _UPDATER: updater_member, _WARM_BOOT: b"WBI3" + warm[4:]}
+
+        report = repack(official, output, expect=(OFFICIAL_SHA256, PLAIN_SHA256), private_key=Path(args.private_key),
+                        public_key=Path(args.public_key), edit=edit)
+
+    card = output / "card/pilot"
+    card.mkdir(parents=True)
+    (card / "modules.json").write_text(json.dumps({"modules": list(native.modules)}, indent=2) + "\n", "utf-8")
+    for name, data in native.modules.items():
+        (card / name).write_bytes(data)
+
+    report = report | {
+        "island": {"bytes": len(native.island), "sha256": digest(native.island)},
+        "loader": {"path": lay["loader"]["path"], "bytes": len(native.loader), "sha256": digest(native.loader)},
+        "modules": {name: {"bytes": len(data), "sha256": digest(data)} for name, data in native.modules.items()},
+        "appfw": {"input_sha256": digest(appfw_before), "output_sha256": digest(appfw_after),
+                  "changed_regions": _appfw_changes(appfw_before, appfw_after)},
+        "updater": {"member_sha256": digest(updater_member), "trust": lay["updater_package"]["trust_evidence"]},
+        "card_layout": ["card/pilot/modules.json", *(f"card/pilot/{name}" for name in native.modules)],
+        "camera_io": False, "camera_tested": False,
+    }
+    (output / "verification.json").write_text(json.dumps(report, indent=2) + "\n", "utf-8")
+    return report
+
+
+def _appfw_changes(before: bytes, after: bytes) -> list[dict]:
+    """The contiguous regions where the hooked appFw.so differs from stock: the branch word, the island, the sizes."""
+    regions, run = [], None
+    for i in range(len(before)):
+        if before[i] != after[i]:
+            if run and i - run[1] <= 64:
+                run[1] = i + 1
+            else:
+                run = [i, i + 1]
+                regions.append(run)
+    return [{"offset": hex(s), "bytes": e - s} for s, e in regions]
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    package = sub.add_parser("build", help="Build and sign the stock 6.02 card-loader BODYDATA.DAT")
+    for name in ("official", "updater-from", "zig", "debugfs", "private-key", "public-key", "output"):
+        package.add_argument("--" + name, type=Path, required=True)
+    args = parser.parse_args()
+    report = build(args)
+    print(json.dumps({k: report[k] for k in ("output_sha256", "changed_members", "island", "loader", "modules",
+                                             "camera_io", "camera_tested")}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
