@@ -45,7 +45,6 @@
 
 #define FSYS_OPEN_READ 1
 #define FSYS_OPEN_CREATE 0xE
-#define MODE_TEXT_MAX 15u   /* open_gate.c reads mode.txt into 16 bytes; longer is off */
 
 typedef int (*fsys_open_fn)(const char *path, void **handle_out, int flags);
 typedef int (*fsys_io_fn)(void *handle, void *buffer, size_t length);
@@ -264,11 +263,10 @@ static void fsys_consume_error(void)
     (void)fsys.inerrnum();
 }
 
-
 /* mode.txt as open gate reads it (modules/open_gate_mode.h): "4k" or "5.7k"; absent, garbage or too long is off. */
 static uint32_t read_mode(void)
 {
-    char text[MODE_TEXT_MAX + 2] = {0};
+    char text[OPEN_GATE_MODE_MAX_BYTES + 2] = {0};
     void *handle = 0;
     if (fsys.open(mode_path, &handle, FSYS_OPEN_READ) != 0 || !handle) {
         fsys_consume_error();
@@ -276,21 +274,20 @@ static uint32_t read_mode(void)
     }
     size_t used = 0;
     int count;
-    while (used < MODE_TEXT_MAX + 1 && (count = fsys.read(handle, text + used, MODE_TEXT_MAX + 1 - used)) > 0)
+    while (used < OPEN_GATE_MODE_MAX_BYTES + 1 &&
+           (count = fsys.read(handle, text + used, OPEN_GATE_MODE_MAX_BYTES + 1 - used)) > 0)
         used += (size_t)count;
     (void)fsys.close(handle);
-    if (used > MODE_TEXT_MAX) return 0;
     text[used] = 0;
-    return (uint32_t)open_gate_mode_parse(text);   /* 0 off, 1 4k, 2 5.7k: the menu's row values */
+    return (uint32_t)open_gate_mode_from_read(text, used);   /* 0 off, 1 4k, 2 5.7k: the menu's row values */
 }
 
 static PilotStatus write_mode(uint32_t value)
 {
     /* Every value is padded to 15 bytes, the most open_gate.c reads (its buffer is 16 with the NUL) and which it trims,
      * so the new text covers any file open gate would read as on, even if Fsys_Open's create mode doesn't truncate. */
-    enum { MODE_TEXT_BYTES = 15 };
-    char text[MODE_TEXT_BYTES + 1];
-    int length = snprintf(text, sizeof text, "%-*s\n", MODE_TEXT_BYTES - 1, mode_names[value]);
+    char text[OPEN_GATE_MODE_MAX_BYTES + 1];
+    int length = snprintf(text, sizeof text, "%-*s\n", OPEN_GATE_MODE_MAX_BYTES - 1, mode_names[value]);
     void *handle = 0;
     if (fsys.open(mode_path, &handle, FSYS_OPEN_CREATE) != 0 || !handle) {
         fsys_consume_error();
