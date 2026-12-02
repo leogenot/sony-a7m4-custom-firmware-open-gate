@@ -46,7 +46,7 @@ _MAX_GLIBC = (2, 25)
 class Native:
     island: bytes                   # native/card-loader/hook.S, linked at layout.json's island VA
     loader: bytes                   # /usr/lib/pilot.so
-    modules: Mapping[str, bytes]    # card modules ("hello.so", "probe.so"), in modules.json order
+    modules: Mapping[str, bytes]    # card modules ("hello.so", "probe.so", "open_gate.so"), in modules.json order
 
 
 def _layout() -> dict:
@@ -58,8 +58,9 @@ def _int(value: str | int) -> int:
 
 
 def _check_sources(lay: dict) -> dict:
+    """Every file a build reads is pinned: a module's source and the files it includes (its "includes")."""
     pins = lay["sources"]
-    module_sources = {spec["source"] for spec in lay["modules"].values()}
+    module_sources = {name for spec in lay["modules"].values() for name in (spec["source"], *spec.get("includes", ()))}
     expected = {_ISLAND_SRC, *_LOADER_SRC, *_HEADERS, *module_sources}
     require(set(pins) == expected, "CL_SOURCE", "layout.json pins a different source set")
     for name, value in pins.items():
@@ -169,7 +170,8 @@ def compile_native(zig: Path, workdir: Path) -> Native:
     modules: dict[str, bytes] = {}
     for name, spec in lay["modules"].items():
         out = workdir / name
-        _run_zig(zig, [*_MODULE_CFLAGS, "-I", str(_NATIVE), str(_NATIVE / spec["source"]), "-o", str(out)],
+        source = _NATIVE / spec["source"]
+        _run_zig(zig, [*_MODULE_CFLAGS, "-I", str(_NATIVE), "-I", str(source.parent), str(source), "-o", str(out)],
                  cwd=workdir)
         data = out.read_bytes()
         elf = _check_shared_elf(data, label=name)
