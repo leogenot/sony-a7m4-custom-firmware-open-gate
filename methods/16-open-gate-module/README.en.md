@@ -23,7 +23,8 @@ in this module.
 
 Each outcome goes to `pilot/modules/open_gate/module.log` on the card; the last line always starts with
 `result=`:
-`result=ok`, `result=off`, `result=refused` (foreign bytes, or a non-stock `native_mode`), `result=failed` (a write
+`result=ok`, `result=off`, `result=refused` (foreign bytes at a site, no single family's stored record matching, or a
+non-stock `native_mode`), `result=failed` (a write
 failed and the touched sites were put back, or putting back failed: cold start), `result=gave_up` (still on movie or
 the coprocessor still not ready after two minutes).
 

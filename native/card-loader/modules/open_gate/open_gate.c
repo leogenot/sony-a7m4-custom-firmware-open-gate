@@ -165,7 +165,8 @@ static void *apply(void *arg)
                 return 0;
             }
             if (s == OG_FOREIGN) {
-                say("result=refused mode=%s: a site holds foreign bytes; nothing written", mode_name(mode));
+                say("result=refused mode=%s: foreign bytes at a site, or no single family's stored record matches; "
+                    "nothing written", mode_name(mode));
                 return 0;
             }
             if (s == OG_IO || s == OG_UNDO_FAILED) {

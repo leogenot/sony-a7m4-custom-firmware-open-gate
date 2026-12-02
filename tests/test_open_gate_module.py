@@ -265,7 +265,7 @@ def test_emu_a_foreign_site_byte_means_zero_writes(emu, module, stock):
     foreign = bytes([run.old[0] ^ 0xff]) + run.old[1:]
     assert foreign not in {r.new for p in module.presets for r in p.runs if (r.space, r.addr) == (run.space, run.addr)}
     out = _simulate(emu, module, stock, Family.PAL, ["mode 5.7k", f"seed {run.addr:#x} {foreign.hex()}"])
-    assert out["log"][-1].startswith("result=refused mode=5.7k: a site holds foreign bytes")
+    assert out["log"][-1].startswith("result=refused mode=5.7k: foreign bytes at a site")
     assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 1
 
 
