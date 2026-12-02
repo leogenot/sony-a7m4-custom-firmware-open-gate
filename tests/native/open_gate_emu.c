@@ -12,12 +12,13 @@
  *   mode <text>                 mode.txt's content (no "mode" line: mode.txt is absent)
  *   dial <n>                    native_mode() reads movie for its first n calls, then stills
  *   heal <n>                    the last seed's bytes go back to what they were at native_mode call n (from try n on)
+ *   fuse <text>                 the module's fuse file holds <text> at start (no "fuse" line: absent)
  *   guard <hex>                 what memory_read returns at native_mode (default: stock 6.02's words)
  *   run                         pilot_module_init, wait for the "result=" line, then report
  *
  * Report: "log <line>" per module log line, "w cp <line-addr> <bytes>" per CP DMA write and "w mpr <addr> <bytes>"
- * per libmpr write as they happen, then "calls <n>" (native_mode calls), "d <cp|avcam|mpr> <addr> <byte>" per byte
- * that differs from before the run, and "end".
+ * per libmpr write as they happen, "fuse <state>" per fuse write, then "calls <n>" (native_mode calls),
+ * "d <cp|avcam|mpr> <addr> <byte>" per byte that differs from before the run, and "end".
  */
 #include <stdatomic.h>
 #include <stdint.h>
@@ -158,12 +159,28 @@ static char mode_text[64];
 static int has_mode;
 static atomic_int finished;
 
+static char fuse_text[64];
+static int has_fuse;
+
 static PilotStatus file_read(const PilotFileApi *file, const char *name, char *buffer, size_t capacity)
 {
     (void)file;
-    if (strcmp(name, "mode.txt") || !has_mode) return PILOT_STATUS_NOT_FOUND;
-    if (strlen(mode_text) >= capacity) return PILOT_STATUS_RANGE;
-    memcpy(buffer, mode_text, strlen(mode_text) + 1);
+    const char *text = 0;
+    if (!strcmp(name, "mode.txt") && has_mode) text = mode_text;
+    if (!strcmp(name, "fuse") && has_fuse) text = fuse_text;
+    if (!text) return PILOT_STATUS_NOT_FOUND;
+    if (strlen(text) >= capacity) return PILOT_STATUS_RANGE;
+    memcpy(buffer, text, strlen(text) + 1);
+    return PILOT_STATUS_OK;
+}
+
+static PilotStatus file_write(const PilotFileApi *file, const char *name, const char *text)
+{
+    (void)file;
+    if (strcmp(name, "fuse") || strlen(text) >= sizeof fuse_text) return PILOT_STATUS_INVALID_ARGUMENT;
+    snprintf(fuse_text, sizeof fuse_text, "%s", text);
+    has_fuse = 1;
+    printf("fuse %.*s\n", (int)strcspn(text, "\n"), text);
     return PILOT_STATUS_OK;
 }
 
@@ -175,7 +192,7 @@ static PilotStatus log_print(const PilotModuleLogApi *log, const char *message)
     return PILOT_STATUS_OK;
 }
 
-static const PilotFileApi file_api = {sizeof file_api, 0, file_read, 0, 0, 0, 0, 0};
+static const PilotFileApi file_api = {sizeof file_api, 0, file_read, file_write, 0, 0, 0, 0};
 static const PilotModuleLogApi mlog_api = {0, log_print};
 
 static uint8_t *load(const char *path, uint32_t *size, uint32_t at, uint32_t total)
@@ -249,6 +266,9 @@ int main(void)
         } else if (!strcmp(word, "mode")) {
             has_mode = 1;
             snprintf(mode_text, sizeof mode_text, "%s", arg);
+        } else if (!strcmp(word, "fuse")) {
+            has_fuse = 1;
+            snprintf(fuse_text, sizeof fuse_text, "%s\n", arg);
         } else if (!strcmp(word, "heal")) {
             heal_call = (unsigned)strtoul(arg, 0, 10);
         } else if (!strcmp(word, "dial")) {

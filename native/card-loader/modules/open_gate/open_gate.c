@@ -7,7 +7,9 @@
  *     or "5.7k". Absent, empty or anything else is off, and off writes nothing.
  *   - With a mode set, init starts one detached thread and returns. The thread retries every second while the
  *     coprocessor is not ready, the dial is on movie or a site still holds foreign bytes (which writes nothing), stops
- *     on success, and gives up after two minutes; bytes still foreign then are a refusal. Every outcome goes to the module log; the last line always starts with "result=".
+ *     on success, and gives up after two minutes; bytes still foreign then are a refusal. Every outcome goes to the
+ *     module log; the last line always starts with "result=". The module's own fuse brackets every write (see
+ *     fuse_set).
  *   - The dial comes from appFw's native_mode() at its stock 6.02 address. It is called only after memory_read shows
  *     its five instructions are stock 6.02's; otherwise nothing is applied.
  *   - Memory access and the order of work are beta's, unchanged: native/open-gate/og_mem.c and og_reconcile.c,
@@ -101,6 +103,24 @@ static void say(const char *format, ...)
 
 static const char *mode_name(og_mode mode) { return mode == OG_4K_32 ? "4k" : mode == OG_57K_32 ? "5.7k" : "off"; }
 
+/* The module's own fuse, beside mode.txt. The loader's fuse covers only pilot_module_init, which returns before any
+ * camera memory is written, so the apply thread arms this one around each og_reconcile (the only code that writes)
+ * and clears it when og_reconcile returns. Still armed at the next start means a write crashed the camera: init then
+ * applies nothing until the file is deleted. */
+static int fuse_set(const char *state)
+{
+    const PilotFileApi *file = ogm_api->file;
+    return file && file->write && file->write(file, "fuse", state) == PILOT_STATUS_OK;
+}
+
+static int fuse_armed(void)
+{
+    const PilotFileApi *file = ogm_api->file;
+    char text[16] = {0};
+    return file && file->read && file->read(file, "fuse", text, sizeof text) == PILOT_STATUS_OK &&
+           !strncmp(text, "armed", 5);
+}
+
 static int blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 /* mode.txt's first word: "4k" or "5.7k"; anything else is off. */
@@ -160,7 +180,12 @@ static void *apply(void *arg)
         if (dial && *dial == OG_DIAL_MOVIE) {
             wait = "dial on movie";
         } else {
+            if (!fuse_set("armed\n")) {
+                say("result=failed mode=%s: can't arm the module's fuse on the card; nothing applied", mode_name(mode));
+                return 0;
+            }
             og_status s = og_reconcile(mode);
+            (void)fuse_set("clear\n");
             if (s == OG_OK) {
                 say("result=ok mode=%s tries=%u", mode_name(mode), tries);
                 return 0;
@@ -201,6 +226,11 @@ PilotStatus pilot_module_init(const PilotApi *api)
     og_mode mode = read == PILOT_STATUS_OK ? parse_mode(text) : OG_OFF;
     if (mode == OG_OFF) {
         say("result=off: mode.txt %s; nothing applied", read != PILOT_STATUS_OK ? "absent or unreadable" : "is not 4k or 5.7k");
+        return PILOT_STATUS_OK;
+    }
+    if (fuse_armed()) {
+        say("result=refused mode=%s: the last apply didn't finish (fuse armed); delete pilot/modules/open_gate/fuse to "
+            "retry", mode_name(mode));
         return PILOT_STATUS_OK;
     }
     pthread_attr_t attr;

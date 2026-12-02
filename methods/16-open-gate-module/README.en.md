@@ -22,6 +22,16 @@ in this module.
   at the kit's own addresses (`0x1f786a0`..`0x1f7871c`), applied first in every preset.
 - Everything is in RAM: a cold start brings stock back. Delete `mode.txt` (or write `off`) to stop applying it.
 
+### If the camera crashes
+
+- **During a write.** The loader's own fuse covers only module start-up, which finishes before open gate writes
+  anything. So the module keeps its own fuse, `pilot/modules/open_gate/fuse`: `armed` while it writes camera memory,
+  `clear` as soon as the write returns. If a write crashes the camera, the next start finds `armed`, applies nothing and
+  logs `result=refused ... fuse armed`. Delete the `fuse` file to try again.
+- **Later, because of the applied settings** (for example when recording starts). No fuse can see this, and the module
+  applies the same mode at every cold start. To get back to stock: take the card out, or delete `mode.txt` (or write
+  `off`), or create an empty `pilot/disable`. A cold start (battery out) then runs stock.
+
 Each outcome goes to `pilot/modules/open_gate/module.log` on the card; the last line always starts with
 `result=`:
 `result=ok`, `result=off`, `result=refused` (a non-stock `native_mode`, or foreign bytes at a site / no single

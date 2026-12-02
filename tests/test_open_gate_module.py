@@ -201,11 +201,13 @@ def _simulate(emu, module, stock, family, extra):
     done = subprocess.run([str(emu)], input="\n".join([*lines, *extra, "run"]) + "\n", capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
-    out = {"log": [], "writes": [], "diffs": {}, "calls": None, "records": None}
+    out = {"log": [], "writes": [], "diffs": {}, "calls": None, "records": None, "fuse": []}
     for line in done.stdout.splitlines():
         kind, _, rest = line.partition(" ")
         if kind == "log":
             out["log"].append(rest)
+        elif kind == "fuse":
+            out["fuse"].append(rest)
         elif kind == "w":
             space, addr, n = rest.split()
             out["writes"].append((space, int(addr, 16), int(n)))
@@ -287,6 +289,18 @@ def test_emu_foreign_bytes_that_turn_stock_later_still_apply(emu, module, stock)
     writes, diffs = _expected(module, Mode.UHD_32, Family.PAL, out["records"])
     assert out["log"][-1] == "result=ok mode=4k tries=3"
     assert out["writes"] == writes and out["diffs"] == diffs
+
+
+def test_emu_the_module_fuse_brackets_every_write_and_ends_clear(emu, module, stock):
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 5.7k"])
+    assert out["log"][-1] == "result=ok mode=5.7k tries=1"
+    assert out["fuse"] == ["armed", "clear"]
+
+
+def test_emu_an_armed_fuse_from_a_crashed_apply_means_nothing_runs(emu, module, stock):
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", "fuse armed"])
+    assert out["log"][-1].startswith("result=refused mode=4k: the last apply didn't finish (fuse armed)")
+    assert out["writes"] == [] and out["diffs"] == {} and out["calls"] == 0 and out["fuse"] == []
 
 
 def test_emu_dial_on_movie_retries_then_gives_up(emu, module, stock):
