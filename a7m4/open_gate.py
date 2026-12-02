@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .common import digest, require, sha256
 from .fat import Fat
-from .open_gate_sites import (_DMMCFG_MEMBER, _NATIVE, _ROOT, _STORED_RECORD, FileEdit, SiteImage, Space, check_stock,
+from .open_gate_sites import (_DMMCFG_MEMBER, _NATIVE, _STORED_RECORD, FileEdit, SiteImage, Space, check_stock,
                               compile_image, dmmcfg_edits, _layout)
 
 if not __debug__:
