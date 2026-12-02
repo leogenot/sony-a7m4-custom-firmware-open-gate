@@ -8,6 +8,7 @@ or keep the workspace layout (../firmware, ../tools/zig-aarch64-macos-0.15.2/zig
 import argparse
 import json
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -357,3 +358,111 @@ def test_build_is_reproducible(tmp_path):
         build(args)
         return (tmp_path / name / "BODYDATA.DAT").read_bytes()
     assert run("a") == run("b")
+
+
+# --- Host simulation (Check 4): the ported loader on macOS against the Fsys shims ------------------------------------
+
+NATIVE = ROOT / "native/card-loader"
+EMU_SRC = ROOT / "tests/native/card_loader_emu.c"
+LOADER_SRC = ["pilot_entry.c", "pilot_fsys.c", "pilot_time.c", "pilot_api.c", "pilot_cp_mem.c",
+              "pilot_module_dir.c", "pilot_module_files.c", "pilot_modules.c"]   # pilot_memory.c skipped: needs <link.h>
+CC = os.environ.get("CC") or shutil.which("cc") or shutil.which("clang")
+needs_cc = pytest.mark.skipif(not CC, reason="no C compiler for the host simulation")
+
+_OK_MODULE = '#include "pilot.h"\nPilotStatus pilot_module_init(const PilotApi *a){\n' \
+             '  if (a && a->mlog && a->mlog->print) a->mlog->print(a->mlog, "ran");\n  return PILOT_STATUS_OK;\n}\n'
+_CRASH_MODULE = '#include "pilot.h"\n#include <unistd.h>\n' \
+                'PilotStatus pilot_module_init(const PilotApi *a){ (void)a; _exit(7); }\n'
+
+
+def _compile(args):
+    done = subprocess.run([CC, *args], capture_output=True)
+    assert done.returncode == 0, done.stderr.decode()
+
+
+def _host_module(tmp_path, card, name, body):
+    src = tmp_path / f"{name}.c"
+    src.write_text(body)
+    _compile(["-std=c11", "-shared", "-fPIC", "-I", str(NATIVE), str(src), "-o", str(card / "pilot" / f"{name}.so")])
+
+
+def _build_emu(tmp_path):
+    """Compile the loader + emu into tmp_path/emu with a fresh staging root and a short, fast poll window."""
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    emu = tmp_path / "emu"
+    _compile(["-std=c11", "-DPILOT_PORT_SYNC", f'-DPILOT_PORT_STAGE_ROOT="{stage}"', "-DPILOT_PORT_POLL_ROUNDS=3u",
+              "-DPILOT_PORT_POLL_INTERVAL_NS=1000000l", "-DPILOT_PORT_INITIAL_DELAY_NS=0l",
+              "-DPILOT_PORT_MOUNT_RETRY_NS=0l", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-I", str(NATIVE),
+              *[str(NATIVE / s) for s in LOADER_SRC], str(EMU_SRC), "-rdynamic", "-o", str(emu)])
+    return emu
+
+
+def _card(tmp_path, modules, *, disable=False):
+    card = tmp_path / "card"
+    (card / "pilot").mkdir(parents=True)
+    if modules is not None:
+        (card / "pilot" / "modules.json").write_text(json.dumps({"modules": modules}))
+    if disable:
+        (card / "pilot" / "disable").write_text("")
+    return card
+
+
+def _loading_order(card):
+    import re
+    log = (card / "pilot" / "log.txt").read_text() if (card / "pilot" / "log.txt").is_file() else ""
+    return re.findall(r"name=(\S+) Pilot module loading", log)
+
+
+def _last_fuse(card):
+    import re
+    fuse = card / "pilot" / "fuse.log"
+    states = re.findall(r"PILOT_FUSE state=(\w+) package=\w+", fuse.read_text()) if fuse.is_file() else []
+    return states[-1] if states else None
+
+
+@needs_cc
+def test_host_modules_load_in_manifest_order(tmp_path):
+    emu = _build_emu(tmp_path)
+    card = _card(tmp_path, ["c_mod.so", "a_mod.so", "b_mod.so"])
+    for name in ("c_mod", "a_mod", "b_mod"):
+        _host_module(tmp_path, card, name, _OK_MODULE)
+    assert subprocess.run([str(emu), str(card)]).returncode == 0
+    assert _loading_order(card) == ["c_mod.so", "a_mod.so", "b_mod.so"]
+    assert _last_fuse(card) == "COMPLETE"
+
+
+@needs_cc
+def test_host_disable_marker_blocks_every_module(tmp_path):
+    emu = _build_emu(tmp_path)
+    card = _card(tmp_path, ["a_mod.so"], disable=True)
+    _host_module(tmp_path, card, "a_mod", _OK_MODULE)
+    assert subprocess.run([str(emu), str(card)]).returncode == 0
+    assert _loading_order(card) == []
+    runtime_log = (tmp_path / "stage" / "pilot-runtime.log").read_text()
+    assert "PILOT_GATE=closed reason=pilot/disable" in runtime_log
+
+
+@needs_cc
+def test_host_crash_in_init_arms_then_trips_and_the_set_is_skipped(tmp_path):
+    emu = _build_emu(tmp_path)
+    card = _card(tmp_path, ["x_mod.so"])
+    _host_module(tmp_path, card, "x_mod", _CRASH_MODULE)
+    first = subprocess.run([str(emu), str(card)])
+    assert first.returncode != 0                      # the module crashed the loader in init
+    assert _last_fuse(card) == "ARMED"
+    loaded_after_first = _loading_order(card)
+    second = subprocess.run([str(emu), str(card)])
+    assert second.returncode == 0                     # the loader survived
+    assert _last_fuse(card) == "TRIPPED"              # the quarantine tripped
+    assert _loading_order(card) == loaded_after_first  # the quarantined set was not loaded again
+    assert "quarantined" in (card / "pilot" / "log.txt").read_text()
+
+
+@needs_cc
+def test_host_no_card_for_the_whole_poll_window_loads_nothing(tmp_path):
+    emu = _build_emu(tmp_path)
+    empty = tmp_path / "empty"                          # a drive with no /pilot and no /DCIM
+    empty.mkdir()
+    assert subprocess.run([str(emu), str(empty)]).returncode == 0
+    assert not (empty / "pilot" / "log.txt").exists()
