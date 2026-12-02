@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags).",
+ "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags; M5 adds cine_ei_probe.so, a read-only log of the exclusion manager's live Log Shooting state).",
  "compiler": {
   "name": "Zig 0.15.2 aarch64-macos (ziglang.org official build; same pin as native/open-gate/layout.json)",
   "tarball": "zig-aarch64-macos-0.15.2.tar.xz",
@@ -76,7 +76,10 @@
   "modules/menu/menu.c": "e55113f88d17322f70d9b95eddfdda403c0063121f46b7dfb46e0480852bc2d6",
   "modules/menu/menu_module.h": "61baa003c51de38149fe9d49b0c2cf7c97ebd5f97c8943156faebefb1276df01",
   "modules/dci/dci_module.h": "6becec5813810eadcac9de62f770e95b8895694a14c6af25fc127b23ad17ea86",
-  "modules/dci/dci.c": "e7e9884341fbd2b437b6e762069f2b9e8d64fd1b0112415f5b8020315b9129d5"
+  "modules/dci/dci.c": "e7e9884341fbd2b437b6e762069f2b9e8d64fd1b0112415f5b8020315b9129d5",
+  "modules/cine_ei/cine_ei_live.h": "7ebe6354df7572c4d120295557b905a65fac0b4e1647d960522a1f517506bdbe",
+  "modules/cine_ei/cine_ei_module.h": "af900c8d317c899320540e35bd93bdae3c96c9d675c0047181eae0504d450e89",
+  "modules/cine_ei/cine_ei_probe.c": "3dd8689a8015bd8b8033220e0cd94cfa636d9667c3fb2ff475068746e0462354"
  },
  "island": {
   "bytes": 38,
@@ -132,6 +135,15 @@
    ],
    "bytes": 7728,
    "sha256": "1c811a5ff8dbbd1fc0abbb2dea1c74963f052b92e5e1c86755a59864301b480c"
+  },
+  "cine_ei_probe.so": {
+   "source": "modules/cine_ei/cine_ei_probe.c",
+   "includes": [
+    "modules/cine_ei/cine_ei_live.h",
+    "modules/cine_ei/cine_ei_module.h"
+   ],
+   "bytes": 6872,
+   "sha256": "3097252b5bc8c2f211ce47fa0f69836537b21196b8e2dd95c31d1b23fe738dd0"
   }
  }
 }
