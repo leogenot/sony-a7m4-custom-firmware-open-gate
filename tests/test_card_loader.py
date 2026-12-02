@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from a7m4.common import ToolError, sha256
-from a7m4.card_loader import Native, _layout, compile_native
+from a7m4.card_loader import Native, _layout, compile_native, compose_hook
 from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,11 +25,14 @@ OFFICIAL = FIRMWARE / "BODYDATA-6.02.DAT"
 KEYS = ROOT / "keys/published"
 PRIVATE, PUBLIC = KEYS / "A7M4_updater_private.pem", KEYS / "A7M4_updater_public.pem"
 WARM_BOOT, PART_SUM = "0700_part_image/dev/nflasha5", "0701_part_image_sum/part_image.sum"
+AP15 = "0700_part_image/dev/nflasha15"
+APPFW = WORKSPACE / "unpacked/BODYDATA-6.02/firmware.tar_unpacked/0700_part_image/dev/nflasha15_unpacked/lib/appFw.so"
 ZIG = Path(os.environ.get("CL_ZIG", WORKSPACE / "tools/zig-aarch64-macos-0.15.2/zig"))
 
 needs_e2fsprogs = pytest.mark.skipif(not DEBUGFS.is_file(), reason="e2fsprogs (debugfs, mke2fs) not installed")
 needs_official = pytest.mark.skipif(not OFFICIAL.is_file(), reason=f"Sony's official 6.02 DAT is not at {OFFICIAL}")
 needs_zig = pytest.mark.skipif(not ZIG.is_file(), reason=f"pinned Zig is not at {ZIG}")
+needs_appfw = pytest.mark.skipif(not APPFW.is_file(), reason=f"unpacked stock appFw.so is not at {APPFW}")
 
 
 @pytest.fixture
@@ -199,3 +202,56 @@ def test_compile_native_refuses_a_wrong_zig_and_an_existing_workdir(tmp_path):
     (tmp_path / "w2").mkdir()
     with pytest.raises(ToolError):
         compile_native(ZIG, tmp_path / "w2")
+
+
+def _changed_offsets(a, b):
+    return [i for i in range(len(a)) if a[i] != b[i]]
+
+
+@needs_zig
+@needs_appfw
+def test_compose_hook_changes_only_the_branch_the_island_and_the_segment_sizes(native):
+    lay = _layout()
+    appfw = APPFW.read_bytes()
+    out = compose_hook(appfw, native.island, lay)
+    assert len(out) == len(appfw)
+    hook = int(lay["appfw"]["hook"]["va"], 0)
+    island_off = int(lay["appfw"]["island"]["file_offset"], 0)
+    phoff = 0x40 + 0x20                       # PT_LOAD[0] phdr + p_filesz; p_memsz follows at +8
+    expected = set(range(hook, hook + 4)) | set(range(island_off, island_off + len(native.island)))
+    expected |= set(range(phoff, phoff + 16))
+    assert set(_changed_offsets(appfw, out)) <= expected
+    # The branch word and the two size fields really changed (the island area was zero -> island bytes).
+    assert out[hook:hook + 4] != appfw[hook:hook + 4]
+    assert out[island_off:island_off + len(native.island)] == native.island
+    import struct
+    assert struct.unpack_from("<Q", out, 0x40 + 0x20)[0] == island_off + len(native.island)   # p_filesz
+    assert struct.unpack_from("<Q", out, 0x40 + 0x28)[0] == island_off + len(native.island)   # p_memsz
+
+
+@needs_zig
+@needs_appfw
+def test_compose_hook_reopens_and_the_branch_targets_the_island(native):
+    from elftools.elf.elffile import ELFFile
+    import io, struct
+    lay = _layout()
+    out = compose_hook(APPFW.read_bytes(), native.island, lay)
+    elf = ELFFile(io.BytesIO(out))
+    seg = next(s for s in elf.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_vaddr"] == 0)
+    assert seg["p_filesz"] == seg["p_memsz"] == int(lay["appfw"]["island"]["file_offset"], 0) + len(native.island)
+    hook = int(lay["appfw"]["hook"]["va"], 0)
+    word = struct.unpack_from("<I", out, hook)[0]
+    assert word & 0xFC000000 == 0x14000000                         # B (unconditional)
+    delta = (word & 0x03FFFFFF)
+    delta = (delta ^ 0x02000000) - 0x02000000
+    assert hook + delta * 4 == int(lay["appfw"]["island"]["va"], 0)
+
+
+@needs_zig
+@needs_appfw
+def test_compose_hook_refuses_a_non_stock_appfw(native):
+    bad = bytearray(APPFW.read_bytes())
+    bad[int(_layout()["appfw"]["hook"]["va"], 0)] ^= 0xFF
+    with pytest.raises(ToolError) as error:
+        compose_hook(bytes(bad), native.island, _layout())
+    assert error.value.code in ("CL_HOOK",)

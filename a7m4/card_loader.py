@@ -180,11 +180,53 @@ def compile_native(zig: Path, workdir: Path) -> Native:
     return Native(island=island, loader=loader, modules=modules)
 
 
+_PHDR = struct.Struct("<IIQQQQQQ")   # Elf64_Phdr: type, flags, offset, vaddr, paddr, filesz, memsz, align
+
+
 def compose_hook(appfw: bytes, island: bytes, layout: dict) -> bytes:
     """Stock 6.02 appFw.so with DT_INIT's closing `ldp x29, x30, [sp], #0x10` (0x1714d54) turned into a B to the
     island, the island placed in the zero bytes after PT_LOAD[0], and PT_LOAD[0]'s filesz/memsz grown to cover it.
     Same length as `appfw`."""
-    raise NotImplementedError("card loader M1: compose_hook")
+    from elftools.elf.elffile import ELFFile
+    from .feature_integration import a64_branch
+    ap = layout["appfw"]
+    require(digest(appfw) == ap["input_sha256"] and len(appfw) == ap["input_bytes"], "CL_HOOK",
+            "appFw.so is not stock 6.02's")
+    hook_va = _int(ap["hook"]["va"])
+    island_off = _int(ap["island"]["file_offset"])
+    island_end = island_off + len(island)
+    require(0 < len(island) <= _int(ap["island"]["budget_bytes"]), "CL_HOOK", "island is empty or over budget")
+    require(island_end <= _int(ap["pt_load0"]["next_segment_file_offset"]), "CL_HOOK", "island runs into the next segment")
+    require(appfw[hook_va:hook_va + 4] == bytes.fromhex(ap["hook"]["word"]), "CL_HOOK",
+            "0x1714d54 does not hold the expected ldp epilogue")
+    require(appfw[island_off:island_end] == bytes(len(island)), "CL_HOOK", "the island range is not all zero")
+
+    elf = ELFFile(io.BytesIO(appfw))
+    phoff, phentsize = elf["e_phoff"], elf["e_phentsize"]
+    require(phentsize == _PHDR.size, "CL_HOOK", "unexpected program header size")
+    loads = [(i, s) for i, s in enumerate(elf.iter_segments()) if s["p_type"] == "PT_LOAD"]
+    index, seg = next(((i, s) for i, s in loads if s["p_vaddr"] == 0 and s["p_offset"] == 0), (None, None))
+    require(seg is not None and seg["p_flags"] == 5 and seg["p_filesz"] == _int(ap["pt_load0"]["old_filesz"]),
+            "CL_HOOK", "PT_LOAD[0] is not the expected R+X segment")
+    # Island VA == file offset for this segment (p_vaddr == p_offset == 0), so file offset is the new size.
+    new_size = island_end
+
+    out = bytearray(appfw)
+    out[hook_va:hook_va + 4] = a64_branch(hook_va, _int(ap["island"]["va"]))
+    out[island_off:island_end] = island
+    phdr_off = phoff + index * phentsize
+    fields = list(_PHDR.unpack_from(out, phdr_off))
+    fields[5] = fields[6] = new_size   # p_filesz, p_memsz
+    _PHDR.pack_into(out, phdr_off, *fields)
+    result = bytes(out)
+    require(len(result) == len(appfw), "CL_HOOK", "appFw.so changed size")
+
+    check = ELFFile(io.BytesIO(result))
+    reread = next(s for s in check.iter_segments() if s["p_type"] == "PT_LOAD" and s["p_vaddr"] == 0)
+    require(reread["p_filesz"] == reread["p_memsz"] == new_size, "CL_HOOK", "re-read PT_LOAD[0] size is wrong")
+    require(result[hook_va:hook_va + 4] == a64_branch(hook_va, _int(ap["island"]["va"])), "CL_HOOK", "branch not written")
+    require(result[island_off:island_end] == island, "CL_HOOK", "island not placed")
+    return result
 
 
 def build(args: argparse.Namespace) -> dict:
