@@ -173,21 +173,15 @@ static const char *fsys_resolve(void)
  * with blanks around; absent, unreadable, over 15 bytes or anything else is off (0). Returns its name, or 0 for off. */
 static const char *open_gate_mode(const char *path)
 {
-    char text[OPEN_GATE_MODE_MAX_BYTES + 2] = {0};
     void *handle = 0;
     if (fsys.open(path, &handle, FSYS_OPEN_READ) != 0 || !handle) {
         (void)fsys.errnum();   /* a failed Fsys_Open leaves a thread-local PF2 error pair; read it (pilot_fsys.c) */
         (void)fsys.inerrnum();
         return 0;
     }
-    size_t used = 0;
-    int count;
-    while (used < OPEN_GATE_MODE_MAX_BYTES + 1 &&
-           (count = fsys.read(handle, text + used, OPEN_GATE_MODE_MAX_BYTES + 1 - used)) > 0)
-        used += (size_t)count;
+    int mode = open_gate_mode_read(fsys.read, handle);   /* the one copy of open gate's rule */
     (void)fsys.close(handle);
-    text[used] = 0;
-    switch (open_gate_mode_from_read(text, used)) {      /* the one copy of open gate's rule */
+    switch (mode) {
     case OPEN_GATE_MODE_4K: return "4k";
     case OPEN_GATE_MODE_57K: return "5.7k";
     default: return 0;

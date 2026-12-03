@@ -76,7 +76,7 @@
   "modules/menu/menu.c": "e55113f88d17322f70d9b95eddfdda403c0063121f46b7dfb46e0480852bc2d6",
   "modules/menu/menu_module.h": "61baa003c51de38149fe9d49b0c2cf7c97ebd5f97c8943156faebefb1276df01",
   "modules/dci/dci_module.h": "6becec5813810eadcac9de62f770e95b8895694a14c6af25fc127b23ad17ea86",
-  "modules/dci/dci.c": "f2eb333baec4a1dae43a3f682ace668ad450f4f9afaa10a61aef13d37dca325c"
+  "modules/dci/dci.c": "e7e9884341fbd2b437b6e762069f2b9e8d64fd1b0112415f5b8020315b9129d5"
  },
  "island": {
   "bytes": 38,
@@ -130,8 +130,8 @@
     "modules/dci/dci_module.h",
     "modules/open_gate_mode.h"
    ],
-   "bytes": 7744,
-   "sha256": "e52ee3299731ab4a582bba3e4d6ea2241a358e16114e65c616a3a59bd256a496"
+   "bytes": 7728,
+   "sha256": "1c811a5ff8dbbd1fc0abbb2dea1c74963f052b92e5e1c86755a59864301b480c"
   }
  }
 }
