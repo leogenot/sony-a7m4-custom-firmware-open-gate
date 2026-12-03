@@ -32,13 +32,15 @@ Loaded after the Cine EI modules (`pilot/modules.json`). It reads coprocessor RA
 read side only (beta's `native/open-gate/og_mem.c`): libsencore's `dmm_alloc` gives a 4 KB buffer, the probe maps it
 from `/dev/mem` with `O_SYNC`, and `sen_dma_transfer` copies whole 64-byte lines from the coprocessor into it. It never
 uses Pilot's `cp_mem`: the card loader ships that as stubs that answer every call with `PILOT_STATUS_UNSUPPORTED`
-(`native/card-loader/pilot_cp_mem.c`), so a probe built on it could not read anything on the camera. If libsencore's
-functions are not loaded, or the buffer is not where beta expects it, the probe logs `result=refused` and reads nothing.
+(`native/card-loader/pilot_cp_mem.c`), so a probe built on it could not read anything on the camera.
 
-At start-up it checks that the coprocessor code it relies on holds stock 6.02's bytes (64 bytes at `0x128000`, and the
-`movw`/`movt` pairs at CP `0x41df3c` and `0x4307b6` that build the movie size table's base `0x143c734` and end
-`0x143c8a8`); on any other byte it logs `result=refused` and reads nothing else. Then, every second for 15 minutes, it
-reads the state the kit's read-only levels 8 and 15 report:
+At start-up it opens that reader and checks that the coprocessor code it relies on holds stock 6.02's bytes (64 bytes at
+`0x128000`, and the `movw`/`movt` pairs at CP `0x41df3c` and `0x4307b6` that build the movie size table's base
+`0x143c734` and end `0x143c8a8`). libsencore and the coprocessor may not be ready when modules load, so, like open gate,
+it retries every second for up to two minutes, logging `waiting: <why>` each time the reason changes. If libsencore's
+functions are still not loaded, the buffer is not where beta expects it, or a guard still holds another byte, it logs
+`result=refused` and reads nothing else. Then, every second for 15 minutes, it reads the state the kit's read-only
+levels 8 and 15 report:
 
 | CP address | What |
 | --- | --- |
@@ -74,8 +76,9 @@ locates HD's size class for `open_gate_hd.so`'s output-size step.
   the loaded image; `0x143c7bc` is `outsz2560_v1`'s site; the source has no `cp_mem`, `memory_patch` or write call, and
   passes only the from-CP direction to `sen_dma_transfer`. The host emulator models the real loader (`cp_mem` answers
   `UNSUPPORTED`) and serves CP RAM through a fake libsencore DMA, as `tests/native/open_gate_emu.c` does for open gate.
-  There the probe reads by DMA in whole lines and never calls `cp_mem`, logs each state change, refuses on any
-  non-stock guard byte or without libsencore, and stops on a failed read. Every run checks for no DMA to the
+  There the probe reads by DMA in whole lines and never calls `cp_mem`, logs each state change, waits for
+  libsencore loaded after start-up, refuses after the retry window on a non-stock guard byte or without libsencore, and
+  stops on a failed read. Every run checks for no DMA to the
   coprocessor, no `cp_mem` write or patch, no `memory_patch` and no changed coprocessor byte, and that the buffer is freed.
 - `tests/test_card_loader.py`: `hd_probe.so` builds reproducibly with the pinned Zig, exports only
   `pilot_module_init`, needs only libc/libdl/libpthread, and is pinned in `native/card-loader/layout.json` after
