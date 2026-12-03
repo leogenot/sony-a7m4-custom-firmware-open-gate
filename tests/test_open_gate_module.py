@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from a7m4.open_gate_module import (APPFW_SHA256, MODULE_DIR, NATIVE_MODE_VA, NATIVE_MODE_WORDS, headers,
-                                   step1_runs)
-from a7m4.open_gate_sites import (_CP_IMAGE_VA, _ROOT, _STORED_RECORD, STEP1, Family, Mode, SiteImage, Space,
+from a7m4.open_gate_module import (APPFW_SHA256, CPAPP_SHA256, DDX_DESIGNS, MODULE_DIR, NATIVE_MODE_VA,
+                                   NATIVE_MODE_WORDS, ddx_fix, headers, step1_runs)
+from a7m4.open_gate_sites import (_CP_IMAGE_VA, _ROOT, _STORED_RECORD, STEP1, Family, Mode, Run, SiteImage, Space,
                                   check_stock, compile_image, dmmcfg_edits)
 
 WORKSPACE = _ROOT.parent
@@ -140,6 +140,52 @@ def test_module_image_sites_are_stock_602(stock):
     check_stock(module, stock)
     for run in step1_runs(DESIGNS):     # step 1 is CP RAM past the image: checked on the camera before the write
         assert run.addr - _CP_IMAGE_VA >= len(stock["cpapp-b.bin"])
+
+
+def test_ddx_fix_is_the_kit_designs_cave_first_then_the_commit_word():
+    """ArcaneLantern's ddxbase_a7iv_v1 (kit 473a684, Issue #18): 39 cave words, then the one commit word."""
+    if not DESIGNS.is_dir():
+        pytest.skip("kit designs not available")
+    sites, guards = ddx_fix(DESIGNS)
+    designs = [json.loads((DESIGNS / f"{name}.json").read_text("utf-8")) for name in DDX_DESIGNS]
+    assert [d["cpapp_sha256"] for d in designs] == [CPAPP_SHA256] * 2
+    assert sites == tuple(Run(Space.CP, int(s["ram_address"], 16), bytes.fromhex(s["old"]), bytes.fromhex(s["new"]))
+                          for d in designs for s in d["sites"])
+    assert len(sites) == 40 and [r.addr for r in sites[:39]] == list(range(0xb10f40, 0xb10fdc, 4))
+    assert all(r.old == bytes(4) and r.new != bytes(4) for r in sites[:39])
+    assert sites[-1] == Run(Space.CP, 0x7d9ea4, bytes.fromhex("2b46fff7"), bytes.fromhex("37f34cb8"))
+    assert [a for a, _ in guards] == [0xb10f30, 0xb10fdc, 0x7d9e94, 0x7d9ea8]
+    assert guards[0][1] == guards[1][1] == bytes(16)
+
+
+def test_ddx_fix_refuses_a_design_that_is_not_the_pinned_one(tmp_path):
+    if not DESIGNS.is_dir():
+        pytest.skip("kit designs not available")
+    from a7m4.common import ToolError
+    for name in DDX_DESIGNS:
+        shutil.copy(DESIGNS / f"{name}.json", tmp_path)
+    commit = tmp_path / "ddxbase_a7iv_commit_v1.json"
+    commit.write_text(commit.read_text("utf-8").replace("37f34cb8", "37f34cb9"), "utf-8")
+    with pytest.raises(ToolError) as error:
+        ddx_fix(tmp_path)
+    assert error.value.code == "OG_DESIGN"
+
+
+def test_ddx_fix_old_values_and_guards_are_stock_602_and_no_open_gate_site_shares_a_byte(stock):
+    """The module checks these on the camera before any write; here they must be stock 6.02 CPAPP-B.BIN's, the file
+    both designs name, and open gate's own sites must leave every one of them alone."""
+    if not DESIGNS.is_dir():
+        pytest.skip("kit designs not available")
+    cp = stock["cpapp-b.bin"]
+    assert hashlib.sha256(cp).hexdigest() == CPAPP_SHA256
+    sites, guards = ddx_fix(DESIGNS)
+    spans = [(r.addr, r.old) for r in sites] + list(guards)
+    for addr, old in spans:
+        assert addr - _CP_IMAGE_VA + len(old) <= len(cp) and cp[addr - _CP_IMAGE_VA:][:len(old)] == old, hex(addr)
+    taken = {a + i for a, old in spans for i in range(len(old))}
+    module = SiteImage.decode(committed_image())
+    assert not [r for p in module.presets for r in p.runs
+                if r.space is Space.CP and taken & set(range(r.addr, r.addr + len(r.old)))]
 
 
 def test_native_mode_guard_is_stock_602_appfw():
