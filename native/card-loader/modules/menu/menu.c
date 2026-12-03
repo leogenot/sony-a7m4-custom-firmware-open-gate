@@ -266,20 +266,14 @@ static void fsys_consume_error(void)
 /* mode.txt as open gate reads it (modules/open_gate_mode.h): "4k" or "5.7k"; absent, garbage or too long is off. */
 static uint32_t read_mode(void)
 {
-    char text[OPEN_GATE_MODE_MAX_BYTES + 2] = {0};
     void *handle = 0;
     if (fsys.open(mode_path, &handle, FSYS_OPEN_READ) != 0 || !handle) {
         fsys_consume_error();
         return 0;
     }
-    size_t used = 0;
-    int count;
-    while (used < OPEN_GATE_MODE_MAX_BYTES + 1 &&
-           (count = fsys.read(handle, text + used, OPEN_GATE_MODE_MAX_BYTES + 1 - used)) > 0)
-        used += (size_t)count;
+    int mode = open_gate_mode_read(fsys.read, handle);   /* 0 off, 1 4k, 2 5.7k: the menu's row values */
     (void)fsys.close(handle);
-    text[used] = 0;
-    return (uint32_t)open_gate_mode_from_read(text, used);   /* 0 off, 1 4k, 2 5.7k: the menu's row values */
+    return (uint32_t)mode;
 }
 
 static PilotStatus write_mode(uint32_t value)
