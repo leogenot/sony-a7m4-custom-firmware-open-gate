@@ -28,11 +28,17 @@ The offline research of 24 November (`sony-a7iv-workspace/plans/open-gate-hd-res
 
 ## The probe: `hd_probe.so` (read only)
 
-Loaded after the Cine EI modules (`pilot/modules.json`). At start-up it checks that the coprocessor code it relies on
-holds stock 6.02's bytes (the first 64 bytes Pilot's `cp_mem` reads, and the `movw`/`movt` pairs at CP `0x41df3c` and
-`0x4307b6` that build the movie size table's base `0x143c734` and end `0x143c8a8`); on any other byte it logs
-`result=refused` and reads nothing else. Then, every second for 15 minutes, it reads the state the kit's read-only levels
-8 and 15 report, all through `cp_mem->read`:
+Loaded after the Cine EI modules (`pilot/modules.json`). It reads coprocessor RAM the way method 16's open gate does,
+read side only (beta's `native/open-gate/og_mem.c`): libsencore's `dmm_alloc` gives a 4 KB buffer, the probe maps it
+from `/dev/mem` with `O_SYNC`, and `sen_dma_transfer` copies whole 64-byte lines from the coprocessor into it. It never
+uses Pilot's `cp_mem`: the card loader ships that as stubs that answer every call with `PILOT_STATUS_UNSUPPORTED`
+(`native/card-loader/pilot_cp_mem.c`), so a probe built on it could not read anything on the camera. If libsencore's
+functions are not loaded, or the buffer is not where beta expects it, the probe logs `result=refused` and reads nothing.
+
+At start-up it checks that the coprocessor code it relies on holds stock 6.02's bytes (64 bytes at `0x128000`, and the
+`movw`/`movt` pairs at CP `0x41df3c` and `0x4307b6` that build the movie size table's base `0x143c734` and end
+`0x143c8a8`); on any other byte it logs `result=refused` and reads nothing else. Then, every second for 15 minutes, it
+reads the state the kit's read-only levels 8 and 15 report:
 
 | CP address | What |
 | --- | --- |
@@ -43,7 +49,9 @@ holds stock 6.02's bytes (the first 64 bytes Pilot's `cp_mem` reads, and the `mo
 
 Each time any byte changes it logs three lines to `pilot/modules/hd_probe/log` (`state <n>: drive_mode=... readout=WxH
 ...`, the scaler, size class 3's output) and writes the raw 420 bytes to `pilot/modules/hd_probe/state<n>.bin`. It never
-writes camera memory: no `memory_patch`, no `cp_mem` write or patch.
+writes camera memory: every DMA it makes goes from the coprocessor to its own buffer (the only direction in its source),
+and it makes no `memory_patch` and no `cp_mem` call. The only bytes it writes are poison (`0xee`) into its own DMA buffer
+before each read, as `og_mem.c` does, so a DMA that copied nothing can't pass for data.
 
 ### Camera procedure (probe first, per frame rate)
 
@@ -62,11 +70,16 @@ locates HD's size class for `open_gate_hd.so`'s output-size step.
 ### Mac evidence
 
 - `tests/test_hd_probe_module.py`: the committed header regenerates from stock 6.02's `cpapp-b.bin`; the guards are
-  stock bytes inside Pilot's CP read range; the reads are runtime RAM beyond the loaded image; `0x143c7bc` is
-  `outsz2560_v1`'s site; on the host emulator the probe logs each state change, refuses on any non-stock guard byte or
-  without a CP read, stops on a failed read, and makes no camera write.
+  stock bytes; every guard and read fits og_mem.c's CP window and its 4 KB DMA buffer; the reads are runtime RAM beyond
+  the loaded image; `0x143c7bc` is `outsz2560_v1`'s site; the source has no `cp_mem`, `memory_patch` or write call, and
+  passes only the from-CP direction to `sen_dma_transfer`. The host emulator models the real loader (`cp_mem` answers
+  `UNSUPPORTED`) and serves CP RAM through a fake libsencore DMA, as `tests/native/open_gate_emu.c` does for open gate.
+  There the probe reads by DMA in whole lines and never calls `cp_mem`, logs each state change, refuses on any
+  non-stock guard byte or without libsencore, and stops on a failed read. Every run checks for no DMA to the
+  coprocessor, no `cp_mem` write or patch, no `memory_patch` and no changed coprocessor byte, and that the buffer is freed.
 - `tests/test_card_loader.py`: `hd_probe.so` builds reproducibly with the pinned Zig, exports only
-  `pilot_module_init`, needs only libc/libpthread, and is pinned in `native/card-loader/layout.json` after `cine_ei.so`.
+  `pilot_module_init`, needs only libc/libdl/libpthread, and is pinned in `native/card-loader/layout.json` after
+  `cine_ei.so`.
 
 ## Not built yet: `open_gate_hd.so`
 
