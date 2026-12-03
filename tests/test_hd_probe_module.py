@@ -45,25 +45,24 @@ def test_committed_header_regenerates_from_stock_602(stock):
     assert (MODULE_DIR / HEADER).read_text("utf-8") == header(stock), "stale: rerun a7m4/hd_probe_module.py"
 
 
-def test_the_guards_are_stock_code_inside_pilots_cp_read_range(stock):
-    """Each guard is stock 6.02 bytes Pilot's cp_mem can read (code 0x128000..0x11d7fff, not the DACR window)."""
+def test_the_guards_are_stock_code_in_the_loaded_cpapp_image(stock):
+    """Each guard is stock 6.02 bytes of CPAPP-B.BIN's code, as loaded in CP RAM."""
     gs = guards(stock)
     assert [g.va for g in gs] == [0x128000, 0x41DF3C, 0x4307B6]
     for g in gs:
-        assert 0x128000 <= g.va and g.va + g.length <= 0x11D8000
-        assert g.va + g.length <= 0xC12D68 or g.va >= 0xC12FC0
+        assert CP_IMAGE_VA <= g.va and g.va + g.length <= CP_IMAGE_VA + len(stock)
     # The two builders are Thumb-2 movw/movt pairs that build the size table's base and end.
     assert builders(stock, SIZE_TABLE)[0] == (0x41DF3C, 0x41DF48) and len(builders(stock, SIZE_TABLE)) == 83
     assert builders(stock, SIZE_TABLE_END)[0] == (0x4307B6, 0x4307BE) and len(builders(stock, SIZE_TABLE_END)) == 28
 
 
 def test_the_reads_are_the_kits_level_8_and_15_state_beyond_the_loaded_image(stock):
-    """Runtime RAM only (nothing to pin against the file), within one Pilot CP transfer each, and the size table
-    covers the 4K entry the kit's outsz2560_v1 edits."""
+    """Runtime RAM only (nothing to pin against the file), and the size table covers the 4K entry the kit's
+    outsz2560_v1 edits. Each read's fit in the DMA reader is test_the_reads_fit_the_dma_reader's."""
     image_end = CP_IMAGE_VA + len(stock)
     assert [(r.va, r.length) for r in READS] == [(0x11D1194, 16), (0x11D11AC, 12), (0x145091C, 20),
                                                  (0x143C734, 0x174)]
-    assert all(r.va >= image_end and r.length <= 4096 for r in READS)
+    assert all(r.va >= image_end for r in READS)
     assert SIZE_TABLE <= SIZE_CLASS3_OUTPUT < SIZE_TABLE_END
     if DESIGNS.is_dir():
         site = json.loads((DESIGNS / "outsz2560_v1.json").read_text("utf-8"))["sites"][0]
