@@ -1,9 +1,9 @@
-# Method 19: Cine EI and Cine EI Quick as a card module (milestone M5: route A parked, route B probe built)
+# Method 19: Cine EI and Cine EI Quick as a card module (milestone M5: route A parked, route B built)
 
 Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). Built on methods 15–18. Research-grade:
 whether the A7 IV can run Sony's Cine EI at all is unproven on a camera. Route A (data patches) is parked by proof;
-route B (runtime state) ships a read-only probe and a `cine_ei.so` that stays shut until the probe's log is back
-(see "Route B" below).
+route B (runtime state) ships a read-only probe and a `cine_ei.so` that, once the probe's log is back and confirmed,
+lowers Log Shooting's values 1–3 inhibit counters through Sony's own `set_inh_status` (see "Route B" below).
 
 ## Goal
 
@@ -141,35 +141,46 @@ addresses and sizes come from) hold stock 6.02's; on a mismatch they read nothin
   (`0xb42`..`0xb44`) and Switch EI (`0xb45`), then `result=ok`;
 - `counters.bin` (115004 bytes) and `values.bin` (105648 bytes): both arrays as read.
 
-**`cine_ei.so`** is opt-in and, in this build, writes nothing:
+**The `(parameter, value) → param_and_value_id` mapping (pinned).** The generated `PRM_*`/`VAL_*` name array at
+`0x575dfe0` resolves value nodes as well as parameters, and the type table `[0x5a27710]` (`0x43a3e88`, `{kind, value}`
+per id) tags each. Log Shooting's own value nodes are ids **11948** (`VAL_setting_log_shooting_LOG_SHOOTING_OFF`,
+kind 4 value 0), **11949** (`…_FLEXIBLE_ISO`, value 1), **11950** (`…_CINE_EI_QUICK`, value 2) and **11951**
+(`…_CINE_EI`, value 3). `set_inh_status`'s inhibit counter is indexed by that value-node id (`0x7f90128` + 4 × id),
+so lifting the LS-class gate means lowering the counters of ids 11949/11950/11951. This matches the a6700, where
+Wildcard's step 2 pairs for Log Shooting `0x467` are ids 9713 and 9714 — the two excluded values there (Cine EI Quick
+and Cine EI); the A7 IV omits all of Log Shooting, so values 1–3 are excluded. `tests/test_cine_ei_module.py` derives
+the three ids from the file.
+
+**The exclusion_manager instance (pinned).** `set_inh_status` needs the live manager object for its listener notify.
+`run_exclusion` reaches it as `adrp x24, 0x7fc6000` (`0x252fb88`) + `ldr x0, [x24, #0xaf8]` (`0x252fc34`), so the
+instance pointer is at appFw.so `.bss` **`0x7fc6af8`** (load-base relative). Both load words are guarded, so the module
+only trusts the slot on a build whose code still computes it.
+
+**`cine_ei.so`** is opt-in; once confirmed it lowers the counters:
 
 1. `pilot/modules/cine_ei/enable` must hold exactly `on` (blanks around trimmed), or it logs `result=off`.
 2. An armed `pilot/modules/cine_ei/fuse` means nothing runs.
-3. Guards as above.
+3. `set_inh_status`'s, `notify_inh_status`'s, `init`'s and the manager-load words must be stock 6.02's, or nothing in
+   `.bss` is read and nothing is written.
 4. `pilot/modules/cine_ei/confirmed` must hold the fingerprint the probe printed for the same camera state.
-5. Then it still logs `result=refused`: no target `param_and_value_id` is pinned yet.
-
-**Why it stays shut.** Lifting the gate means lowering the counters of Log Shooting's Cine EI Quick / Cine EI value
-ids (and, by Wildcard's a6700 step 2, the Base ISO / Switch EI / EI pairs). The `(parameter, value) →
-param_and_value_id` mapping is not in the type table `[0x5a27710]` (`0x43a3e88`: ids below 4402 are parameter nodes,
-higher ids value nodes `{kind, value}` with no parameter field), so it can't be derived on the Mac. On the a6700 the
-same counter array is indexed the same way (Wildcard's step 2 pairs for Log Shooting `0x467` are ids 9713 and 9714,
-all its pairs' counters sit at `0x08cf60c0` + 4 × id), so the A7 IV's ids are expected among the counters
-`counters.bin` shows at 1 or more; checking that against Wildcard's pairs is the probe's job, not a Mac fact. The write step, which comes after that, is: each target counter read in range (≥ 1 and no
-more than the rules that can raise it) before the change, lowered by exactly 1 through Sony's own `set_inh_status`
-(guarded, so its 1 → 0 transition notifies listeners as Sony's does), never below 0, inside the fuse.
+5. The live exclusion_manager instance (`0x7fc6af8`) must be set, and each target counter must read in range — ≥ 1
+   (so a lower can't underflow) and ≤ `CINE_EI_MAX_INHIBIT` (26, the model-difference registry records that target
+   Log Shooting). Then it arms the fuse and lowers each counter by exactly 1 through Sony's own `set_inh_status(clear)`
+   (`src = target`, so its 1 → 0 transition notifies listeners as Sony's does), re-reads to require `before − 1`, and
+   on any mismatch stops with `result=failed` and the fuse left armed. On success it clears the fuse. It never
+   `memory_patch`es: the only write is through `set_inh_status`.
 
 **On the camera (in this order):**
 
 1. Card with the loader and both modules; leave `cine_ei/enable` absent. Boot, wait for the loader, power off.
 2. Send back `pilot/modules/cine_ei_probe/` (`module.log`, `counters.bin`, `values.bin`) and
    `pilot/modules/cine_ei/module.log`
-   (`result=off` expected). Expected: `guards ok`, a non-zero counter count, and the camera behaves as stock.
-3. Repeat step 1 once with Log Shooting Setting changed (if the menu offers it) to tell its ids by the counters that
-   move.
-4. Only after a build that pins the target ids: write `on` to `cine_ei/enable` and the probe's fingerprint to
-   `cine_ei/confirmed`, boot, and check that Log Shooting Setting offers Flexible ISO / Cine EI Quick / Cine EI; with
-   the card out the camera is stock.
+   (`result=off` expected). Expected: `guards ok`, a non-zero counter count, and the camera behaves as stock. Check
+   that `counters.bin` holds ≥ 1 at ids 11949/11950/11951 (the write targets).
+3. Write `on` to `cine_ei/enable` and the probe's counter fingerprint to `cine_ei/confirmed`, boot, wait for the
+   loader, power off. `cine_ei/module.log` should show each target `lowered … counter N -> N-1` and `result=ok`.
+4. Check that Log Shooting Setting now offers Flexible ISO / Cine EI Quick / Cine EI; with the card out the camera is
+   stock (the counters are `.bss`, rebuilt every boot).
 
 ## Questions for its planning round
 
