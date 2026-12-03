@@ -1,5 +1,6 @@
 """The HD probe card module (plans/card-loader.md, milestone M6): the generated header against stock 6.02's
-cpapp-b.bin, and hd_probe.so run on the host over fake coprocessor memory (tests/native/hd_probe_emu.c).
+cpapp-b.bin, and hd_probe.so run on the host over fake coprocessor memory (tests/native/hd_probe_emu.c): Pilot's
+cp_mem as the loader ships it (every call UNSUPPORTED) and CP RAM behind a fake libsencore DMA, as og_mem.c reads it.
 
 Needs the unpacked stock 6.02 tree (workspace layout, as tests/test_cine_ei_module.py).
 """
@@ -75,11 +76,26 @@ def test_another_cpapp_is_refused(stock):
     assert error.value.code == "HD_PROBE_INPUT"
 
 
+def test_the_reads_fit_the_dma_reader(stock):
+    """Every guard and read lies in og_mem.c's CP window (og_config.h OG_CP_VA_MIN..OG_CP_VA_END) and its whole
+    64-byte lines fit the 4 KB DMA buffer."""
+    config = (ROOT / "native/card-loader/modules/open_gate/og_config.h").read_text("utf-8")
+    lo, hi, buffer = (int(re.search(rf"#define {name} (0x[0-9a-f]+)u", config)[1], 16)
+                      for name in ("OG_CP_VA_MIN", "OG_CP_VA_END", "OG_DMM_BYTES"))
+    for va, length in [(g.va, g.length) for g in guards(stock)] + [(r.va, r.length) for r in READS]:
+        assert lo <= va and va + length <= hi
+        assert ((va + length + 63) & ~63) - (va & ~63) <= buffer
+
+
 def test_the_probe_source_never_writes_camera_memory():
+    """Read only by construction: no memory_patch, no Pilot cp_mem at all (the loader's is UNSUPPORTED stubs), no
+    file-descriptor write, and every sen_dma_transfer call passes the from-CP direction constant."""
     code = re.sub(r"/\*.*?\*/", "", (MODULE_DIR / "hd_probe.c").read_text("utf-8"), flags=re.S)
-    assert "memory_patch" not in code
-    assert "cp_mem->write" not in code and "cp_mem->patch" not in code and "_async" not in code
-    assert "cp_mem->read" in code
+    assert "memory_patch" not in code and "cp_mem" not in code
+    assert not re.search(r"\bog_(p?write|pwrite64)\b", code) and "DMA_TO_CP" not in code
+    assert re.search(r"#define HD_DMA_FROM_CP 0\n", code)
+    calls = re.findall(r"\.dma\(([^,]*),", code)
+    assert calls == ["HD_DMA_FROM_CP"]
 
 
 # --- Host simulation ------------------------------------------------------------------------------------------------
@@ -108,12 +124,20 @@ def guard_lines(stock):
 def _run(emu, commands):
     done = subprocess.run([str(emu)], input="\n".join(commands) + "\n", capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
-    out = {"log": [], "files": [], "writes": []}
+    assert "FAIL" not in done.stdout, done.stdout[-3000:]
+    kinds = {"log": "log", "w": "files", "W": "writes", "r": "cp_mem", "dma": "dma", "d": "changed", "free": "free"}
+    out = {k: [] for k in kinds.values()}
     for line in done.stdout.splitlines():
         kind, _, rest = line.partition(" ")
-        if kind in ("log", "w", "W"):
-            out[{"log": "log", "w": "files", "W": "writes"}[kind]].append(rest)
+        if kind in kinds:
+            out[kinds[kind]].append(rest)
     return out
+
+
+def _read_only(out):
+    """No DMA to the CP, cp_mem write or patch, or memory_patch; no CP byte changed; the one DMA buffer freed."""
+    assert out["writes"] == [] and out["changed"] == []
+    assert out["free"] == ["1 opens 1"]
 
 
 def _u16s(*values):
@@ -153,7 +177,20 @@ def test_emu_probe_logs_each_state_change_and_writes_nothing(emu, guard_lines):
     assert len([line for line in log if line.startswith("state ")]) == 6        # two states, three lines each
     assert log[-1].startswith("result=ok: read only; 2 states over ")
     assert [f.split()[:2] for f in out["files"]] == [["state0.bin", "420"], ["state1.bin", "420"]]
-    assert out["writes"] == []
+    _read_only(out)
+
+
+def test_emu_probe_reads_cp_ram_by_dma_not_through_pilots_unsupported_cp_mem(emu, guard_lines):
+    """The loader's cp_mem answers UNSUPPORTED to every call (pilot_cp_mem.c). The probe never asks it: it reads the
+    guards and the state through libsencore's DMA, in whole 64-byte lines, and gets to its states."""
+    out = _run(emu, [*guard_lines, *_state(WINDOW_4K, SOURCE_4K), "init"])
+    assert out["cp_mem"] == []
+    assert out["log"][0] == "guards ok: the coprocessor code holds stock 6.02's bytes"
+    assert out["log"][-1].startswith("result=ok: read only; 1 states over ")
+    lines = [tuple(int(x, 0) for x in d.split()) for d in out["dma"]]
+    assert lines[:3] == [(0x128000, 64), (0x41DF00, 128), (0x430780, 64)]          # the guards
+    assert lines[3:7] == [(0x11D1180, 64), (0x11D1180, 64), (0x1450900, 64), (0x143C700, 0x1C0)]   # one poll
+    _read_only(out)
 
 
 @pytest.mark.parametrize("guard", range(3))
@@ -166,16 +203,20 @@ def test_emu_probe_reads_no_state_when_a_guard_byte_is_not_stock(emu, guard_line
     last = int(va, 16) + len(data) - 1
     assert out["log"] == [out["log"][0]] and out["log"][0].startswith(f"result=refused: CP {last:#x} holds ")
     assert out["log"][0].endswith("; no working state read")
-    assert out["files"] == [] and out["writes"] == []
+    assert out["files"] == []
+    _read_only(out)
 
 
-def test_emu_probe_without_cp_read_reads_nothing(emu, guard_lines):
-    out = _run(emu, [*guard_lines, "nocp", "init"])
-    assert out["log"] == ["result=refused: the loader has no CP read or file API; nothing read"]
-    assert out["files"] == [] and out["writes"] == []
+def test_emu_probe_without_libsencore_reads_nothing(emu, guard_lines):
+    out = _run(emu, [*guard_lines, "nosencore", "init"])
+    assert out["log"] == ["result=refused: libsencore's dmm_alloc, dmm_free or sen_dma_transfer is not loaded; "
+                          "nothing read"]
+    assert out["files"] == [] and out["dma"] == [] and out["writes"] == [] and out["changed"] == []
+    assert out["free"] == ["0 opens 0"]
 
 
 def test_emu_probe_stops_on_a_failed_read(emu, guard_lines):
     out = _run(emu, [*guard_lines, *_state(WINDOW_4K, SOURCE_4K), "fail 145091c", "init"])
-    assert out["log"][-1] == "result=failed after 0 states: cp_mem read failed at CP 0x145091c"
-    assert out["files"] == [] and out["writes"] == []
+    assert out["log"][-1] == "result=failed after 0 states: DMA read failed at CP 0x145091c"
+    assert out["files"] == []
+    _read_only(out)

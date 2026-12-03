@@ -1,22 +1,30 @@
 /*
  * The HD probe card module (plans/card-loader.md, milestone M6). GPL-3.0-only.
  *
- * Read only: it calls only Pilot's cp_mem->read and file writes to its own card directory; never memory_patch, never
- * cp_mem write or patch, never Sony's code. It settles M6's deciding unknown on the camera: which sensor readout each
- * XAVC S HD frame rate runs on (route A, the 4K drive modes 0x8c0/0x880, or route B, the 3x-binned modes;
- * methods/20-open-gate-hd-module).
+ * Read only: it reads coprocessor (CP) RAM the way beta's open gate does (native/open-gate/og_mem.c: a libsencore
+ * DMA buffer mapped from /dev/mem, sen_dma_transfer from the CP in whole 64-byte lines), always in the from-CP
+ * direction, and writes only files in its own card directory: never memory_patch, never Pilot's cp_mem (the loader
+ * ships it as UNSUPPORTED stubs, native/card-loader/pilot_cp_mem.c), never a DMA to the CP, never Sony's code. It
+ * settles M6's deciding unknown on the camera: which sensor readout each XAVC S HD frame rate runs on (route A, the
+ * 4K drive modes 0x8c0/0x880, or route B, the 3x-binned modes; methods/20-open-gate-hd-module).
  *
- *   - init checks Pilot's CP read and file APIs, then that the coprocessor code in hd_probe_module.h's guards holds
- *     stock 6.02's bytes. On a mismatch it reads no working state and logs result=refused.
+ *   - init opens the DMA reader (libsencore loaded, a DMA buffer inside its physical window, /dev/mem mapped), then
+ *     checks that the coprocessor code in hd_probe_module.h's guards holds stock 6.02's bytes. Either failing reads
+ *     no working state and logs result=refused.
  *   - It then starts one detached thread that, every HD_PROBE_POLL_MS for HD_PROBE_WINDOW_MS, reads the working
  *     state the kit's read-only levels 8 and 15 report (hd_probe_module.h's reads) and, when any byte changed since
  *     the last poll, logs it decoded ("state <n>: drive_mode=..., readout=WxH, ...") and writes the raw bytes to
- *     state<n>.bin. So setting 24p, 25p, 30p, 50p, 60p in turn on the movie screen leaves one block per change.
+ *     state<n>.bin. So setting 24p, 25p, 30p, 50p, 60p in turn on the movie screen leaves one block per change. The
+ *     thread frees the DMA buffer when it stops.
  *   - The last line is always "result=...".
  *
- * Host seam: tests/native/hd_probe_emu.c defines HD_PROBE_EMU and includes this file.
+ * Host seam: tests/native/hd_probe_emu.c defines HD_PROBE_EMU, og_sys.h's calls and hd_probe_sencore below, then
+ * includes this file, so the same code reads fake CP RAM through a fake DMA backend.
  */
 #define _GNU_SOURCE
+#ifndef HD_PROBE_EMU
+#include <dlfcn.h>
+#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -29,6 +37,8 @@
 #pragma GCC visibility push(hidden)
 
 #include "hd_probe_module.h"
+#include "../../../open-gate/og_sys.h"
+#include "../open_gate/og_config.h"
 
 #ifndef HD_PROBE_POLL_MS
 #define HD_PROBE_POLL_MS 1000u
@@ -42,6 +52,96 @@
 #define GUARD_COUNT (sizeof hd_probe_guards / sizeof hd_probe_guards[0])
 
 #define STATE_BYTES HD_PROBE_STATE_BYTES
+
+/* --- CP RAM, read only, through libsencore as og_mem.c (cp_hold, open_all) reaches it ------------------------------- */
+
+typedef uint64_t (*dmm_alloc_fn)(uint32_t bytes, uint32_t *handle);
+typedef void (*dmm_free_fn)(uint32_t handle);
+typedef int (*dma_fn)(int direction, uint64_t src, uint64_t dst, uint32_t bytes);
+
+/* og_mem.c's DMA_FROM_CP. The only direction this file passes to sen_dma_transfer; the to-CP direction (1) has no
+ * name here (tests/test_hd_probe_module.py checks every call). */
+#define HD_DMA_FROM_CP 0
+#define LINE 64u
+#define PAGE 0x1000u
+#define POISON 0xee
+
+static struct {
+    dmm_alloc_fn alloc;
+    dmm_free_fn free;
+    dma_fn dma;
+    int has_buffer;
+    uint32_t handle;
+    uint64_t phys;                     /* the DMA buffer */
+    uint8_t *map;
+    unsigned long map_bytes;
+    volatile uint8_t *buf;
+    long fd;
+} cp = {.fd = -1};
+
+#ifdef HD_PROBE_EMU
+void *hd_probe_sencore(const char *name);
+#else
+/* As open_gate.c's ogm_dlsym: RTLD_DEFAULT first, then libsencore itself if it is loaded but not global. */
+static void *hd_probe_sencore(const char *name)
+{
+    void *symbol = dlsym(RTLD_DEFAULT, name);
+    if (!symbol) {
+        void *sencore = dlopen("libsencore.so", RTLD_NOW | RTLD_NOLOAD);
+        if (sencore) {
+            symbol = dlsym(sencore, name);
+            (void)dlclose(sencore);
+        }
+    }
+    return symbol;
+}
+#endif
+
+/* og_mem.c's open_all, CP part only: 0, or why. */
+static const char *cp_open(void)
+{
+    cp.alloc = (dmm_alloc_fn)hd_probe_sencore(OG_SYM_DMM_ALLOC);
+    cp.free = (dmm_free_fn)hd_probe_sencore(OG_SYM_DMM_FREE);
+    cp.dma = (dma_fn)hd_probe_sencore(OG_SYM_DMA);
+    if (!cp.alloc || !cp.free || !cp.dma) return "libsencore's dmm_alloc, dmm_free or sen_dma_transfer is not loaded";
+    cp.phys = cp.alloc(OG_DMM_BYTES, &cp.handle);
+    if (!cp.phys) return "dmm_alloc gave no DMA buffer";
+    cp.has_buffer = 1;
+    if (cp.phys < OG_DMM_PHYS_MIN || cp.phys > OG_DMM_PHYS_END - OG_DMM_BYTES || (cp.phys & (LINE - 1u)))
+        return "dmm_alloc's buffer is outside its physical window";
+    if ((cp.fd = og_openat("/dev/mem", OG_O_RDWR | OG_O_SYNC | OG_O_CLOEXEC, 0)) < 0) return "can't open /dev/mem";
+    cp.map_bytes = (unsigned long)(((cp.phys & (PAGE - 1u)) + OG_DMM_BYTES + PAGE - 1u) & ~(uint64_t)(PAGE - 1u));
+    if (!(cp.map = og_mmap(cp.map_bytes, cp.fd, cp.phys & ~(uint64_t)(PAGE - 1u)))) return "can't map the DMA buffer";
+    cp.buf = cp.map + (cp.phys & (PAGE - 1u));
+    return 0;
+}
+
+/* og_mem.c's og_mem_end, CP part only. */
+static void cp_close(void)
+{
+    if (cp.map) og_munmap(cp.map, cp.map_bytes);
+    if (cp.fd >= 0) og_close(cp.fd);
+    if (cp.has_buffer) cp.free(cp.handle);
+    cp.map = 0;
+    cp.buf = 0;
+    cp.fd = -1;
+    cp.has_buffer = 0;
+}
+
+/* CP bytes [va, va + len) into dst: the whole 64-byte lines that hold them, one DMA from the CP into the poisoned
+ * buffer (og_mem.c's cp_hold and cp_write move whole lines the same way). 0 on success. */
+static int cp_read(uint32_t va, void *dst, uint32_t len)
+{
+    if (!cp.buf || va < OG_CP_VA_MIN || va >= OG_CP_VA_END || len > OG_CP_VA_END - va) return -1;
+    uint32_t lo = va & ~(LINE - 1u), hi = (va + len + LINE - 1u) & ~(LINE - 1u);
+    if (hi - lo > OG_DMM_BYTES) return -1;
+    for (uint32_t i = 0; i < hi - lo; i++) cp.buf[i] = POISON;
+    if (cp.dma(HD_DMA_FROM_CP, lo, cp.phys, hi - lo)) return -1;
+    for (uint32_t i = 0; i < len; i++) ((uint8_t *)dst)[i] = cp.buf[va - lo + i];
+    return 0;
+}
+
+/* --- The probe -------------------------------------------------------------------------------------------------- */
 
 static const PilotApi *hd_api;
 static char hd_why[160];
@@ -62,8 +162,8 @@ static const char *guards_stock(void)
     for (size_t i = 0; i < GUARD_COUNT; i++) {
         const hd_probe_guard *g = &hd_probe_guards[i];
         uint8_t got[64];
-        if (g->length > sizeof got || hd_api->cp_mem->read(g->va, got, g->length) != PILOT_STATUS_OK) {
-            snprintf(hd_why, sizeof hd_why, "cp_mem read failed at CP %#x", (unsigned)g->va);
+        if (g->length > sizeof got || cp_read(g->va, got, g->length)) {
+            snprintf(hd_why, sizeof hd_why, "DMA read failed at CP %#x", (unsigned)g->va);
             return hd_why;
         }
         for (uint32_t k = 0; k < g->length; k++)
@@ -97,8 +197,8 @@ static const char *read_state(uint8_t *s)
 {
     size_t at = 0;
     for (size_t i = 0; i < READ_COUNT; i++) {
-        if (hd_api->cp_mem->read(hd_probe_reads[i].va, s + at, hd_probe_reads[i].length) != PILOT_STATUS_OK) {
-            snprintf(hd_why, sizeof hd_why, "cp_mem read failed at CP %#x", (unsigned)hd_probe_reads[i].va);
+        if (cp_read(hd_probe_reads[i].va, s + at, hd_probe_reads[i].length)) {
+            snprintf(hd_why, sizeof hd_why, "DMA read failed at CP %#x", (unsigned)hd_probe_reads[i].va);
             return hd_why;
         }
         at += hd_probe_reads[i].length;
@@ -113,9 +213,8 @@ static uint64_t now_ms(void)
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
-static void *watch(void *arg)
+static void poll_states(void)
 {
-    (void)arg;
     static uint8_t last[STATE_BYTES], now[STATE_BYTES];
     unsigned states = 0, polls = 0;
     uint64_t start = now_ms();
@@ -124,7 +223,7 @@ static void *watch(void *arg)
         const char *why = read_state(now);
         if (why) {
             say("result=failed after %u states: %s", states, why);
-            return 0;
+            return;
         }
         if (!states || memcmp(now, last, sizeof now)) {
             char name[24];
@@ -135,18 +234,26 @@ static void *watch(void *arg)
             memcpy(last, now, sizeof now);
             if (++states == HD_PROBE_MAX_STATES) {
                 say("result=ok: read only; %u states (the most it keeps) over %u polls", states, polls);
-                return 0;
+                return;
             }
         }
         if (now_ms() - start >= HD_PROBE_WINDOW_MS) {
             say("result=ok: read only; %u states over %u polls in %u ms; send pilot/modules/hd_probe/", states, polls,
                 HD_PROBE_WINDOW_MS);
-            return 0;
+            return;
         }
         struct timespec pause = {HD_PROBE_POLL_MS / 1000u, (long)(HD_PROBE_POLL_MS % 1000u) * 1000000l};
         while (nanosleep(&pause, &pause)) {
         }
     }
+}
+
+static void *watch(void *arg)
+{
+    (void)arg;
+    poll_states();
+    cp_close();
+    return 0;
 }
 
 #pragma GCC visibility pop
@@ -155,12 +262,18 @@ PilotStatus pilot_module_init(const PilotApi *api)
 {
     if (!api || !api->mlog || !api->mlog->print) return PILOT_STATUS_INVALID_ARGUMENT;
     hd_api = api;
-    if (!api->cp_mem || !api->cp_mem->read || !api->file) {
-        say("result=refused: the loader has no CP read or file API; nothing read");
+    if (!api->file) {
+        say("result=refused: the loader has no file API; nothing read");
         return PILOT_STATUS_OK;
     }
-    const char *why = guards_stock();
+    const char *why = cp_open();
     if (why) {
+        cp_close();
+        say("result=refused: %s; nothing read", why);
+        return PILOT_STATUS_OK;
+    }
+    if ((why = guards_stock())) {
+        cp_close();
         say("result=refused: %s; no working state read", why);
         return PILOT_STATUS_OK;
     }
@@ -171,6 +284,7 @@ PilotStatus pilot_module_init(const PilotApi *api)
                   pthread_create(&thread, &attr, watch, 0) == 0;
     (void)pthread_attr_destroy(&attr);
     if (!started) {
+        cp_close();
         say("result=failed: no watch thread");
         return PILOT_STATUS_OK;
     }

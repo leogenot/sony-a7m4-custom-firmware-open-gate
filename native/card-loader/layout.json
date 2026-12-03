@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags; M5 adds cine_ei_probe.so, a read-only log of the exclusion manager's live Log Shooting state, then cine_ei.so, opt-in, whose write step lowers Log Shooting's values 1-3 (Flexible ISO, Cine EI Quick, Cine EI) inhibit counters by one each through Sony's own set_inh_status once enabled and the probe's fingerprint is confirmed; this build refuses that step until the exclusion lock is settled; M6 adds hd_probe.so, a read-only log of the coprocessor's live sensor readout, drive mode and movie size table, polled while each XAVC S HD frame rate is set, which settles route A or B per frame rate).",
+ "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags; M5 adds cine_ei_probe.so, a read-only log of the exclusion manager's live Log Shooting state, then cine_ei.so, opt-in, whose write step lowers Log Shooting's values 1-3 (Flexible ISO, Cine EI Quick, Cine EI) inhibit counters by one each through Sony's own set_inh_status once enabled and the probe's fingerprint is confirmed; this build refuses that step until the exclusion lock is settled; M6 adds hd_probe.so, a read-only log, read by beta's libsencore DMA from the coprocessor (og_mem.c's read path), of its live sensor readout, drive mode and movie size table, polled while each XAVC S HD frame rate is set, which settles route A or B per frame rate).",
  "compiler": {
   "name": "Zig 0.15.2 aarch64-macos (ziglang.org official build; same pin as native/open-gate/layout.json)",
   "tarball": "zig-aarch64-macos-0.15.2.tar.xz",
@@ -81,7 +81,7 @@
   "modules/cine_ei/cine_ei_module.h": "7ac2befed47d941d9629692e93327b3f6a48ba461b5aea733d225b97af22aeeb",
   "modules/cine_ei/cine_ei_probe.c": "28ca2d160dec725bd9a05fea86a75d216ee12d5b3f4a2db01b24365e65185a17",
   "modules/cine_ei/cine_ei.c": "ccd6aa0c13405646376aa0b32d92a2659377ef8bda65405d5d095449deb2e10b",
-  "modules/hd_probe/hd_probe.c": "2ffdd27c797bb009d6cb2605f7a2bec45d4b1d20735d807758da0fd12356a284",
+  "modules/hd_probe/hd_probe.c": "e712b27c9c94ecfc653ff22c0b8c7be2844e2326dc99e581f84b7b06c3f941a0",
   "modules/hd_probe/hd_probe_module.h": "db94092b67e9565e0fa61f6fa30d6c2c7d017310838332be1b8542428f472049"
  },
  "island": {
@@ -160,10 +160,12 @@
   "hd_probe.so": {
    "source": "modules/hd_probe/hd_probe.c",
    "includes": [
-    "modules/hd_probe/hd_probe_module.h"
+    "modules/hd_probe/hd_probe_module.h",
+    "modules/open_gate/og_config.h",
+    "../open-gate/og_sys.h"
    ],
-   "bytes": 7080,
-   "sha256": "e85efa5e02961f9c300fc7cc744946fb3c0bc2609c7b7cb570d88ff35bfae878"
+   "bytes": 8672,
+   "sha256": "b603252a61b4c1e1edfd3a6e8df33a8dc0aa9e5fa533ff73c7495baa90c52f4a"
   }
  }
 }

@@ -220,13 +220,14 @@ def test_cine_ei_modules_export_only_their_init_and_need_only_libc(native):
 
 
 @needs_zig
-def test_hd_probe_module_comes_after_the_cine_modules_and_needs_only_libc_libpthread(native):
-    """M6: the read-only HD probe, after cine_ei.so (tests/test_hd_probe_module.py runs it on the host)."""
+def test_hd_probe_module_comes_after_the_cine_modules_and_needs_only_libc_libdl_libpthread(native):
+    """M6: the read-only HD probe, after cine_ei.so (tests/test_hd_probe_module.py runs it on the host). libdl for
+    libsencore's DMA functions, as open_gate.so; libpthread for its watch thread."""
     order = list(_layout()["modules"])
     assert order[order.index("cine_ei.so") + 1:] == ["hd_probe.so"]
     elf = _check_shared_elf(native.modules["hd_probe.so"], label="hd_probe.so")
     assert elf["exports"] == {"pilot_module_init"}
-    assert set(elf["needed"]) <= {"libc.so.6", "libpthread.so.0"}
+    assert set(elf["needed"]) <= {"libc.so.6", "libdl.so.2", "libpthread.so.0"}
 
 
 def test_check_sources_pins_every_file_a_module_includes():
