@@ -12,6 +12,7 @@
  *   nobase                appFw.so is not loaded
  *   nomgr                 the exclusion_manager instance pointer (CINE_EI_MANAGER) is null
  *   misclear              set_inh_status stops lowering the counter (a clear that does not take)
+ *   cascade <from> <to>   a clear of <from> also drops <to>'s counter to 0 (Sony moving another target meanwhile)
  *   init                  pilot_module_init
  *
  * Report, as it happens: "log <line>", "fuse <text>" per fuse write, "w <name> <length> <fnv1a64>" per write_bytes,
@@ -32,6 +33,7 @@ static struct window { uint32_t va, n; uint8_t *bytes, *seed; } windows[16];
 static unsigned window_count;
 static int no_base;
 static int mis_clear;               /* when set, set_inh_status leaves the counter unchanged (a failed clear) */
+static int cascade_from = -1, cascade_to = -1;   /* a clear of cascade_from also zeroes cascade_to's counter */
 static struct window *g_counters;   /* the inhibit counter array, so the fake set_inh_status can reach it */
 
 static struct window *window_new(uint32_t va, uint32_t n)
@@ -83,6 +85,7 @@ void cine_ei_set_inh_status(uintptr_t base, uintptr_t mgr, uint32_t src, uint32_
     printf("s mgr=%#lx src=%u target=%u inhibit=%u -> %d\n", (unsigned long)mgr, src, target, inhibit, c);
     if (c < 0) { printf("UNDERFLOW target=%u\n", target); exit(3); }
     if (!mis_clear) memcpy(g_counters->bytes + 4u * target, &c, 4);
+    if (!inhibit && (int)target == cascade_from) memset(g_counters->bytes + 4u * (unsigned)cascade_to, 0, 4);
 }
 
 static struct card_file { char name[32]; char text[64]; int used; } files[8];
@@ -195,6 +198,9 @@ int main(void)
             memset(manager->seed, 0, 8);
         } else if (!strcmp(word, "misclear")) {
             mis_clear = 1;                         /* set_inh_status no longer lowers the counter */
+        } else if (!strcmp(word, "cascade")) {
+            if (sscanf(arg, "%u %u", &at, &n) != 2 || at >= CINE_EI_COUNTER_COUNT || n >= CINE_EI_COUNTER_COUNT) return 2;
+            cascade_from = (int)at, cascade_to = (int)n;
         } else if (!strcmp(word, "init")) {
             printf("init %d\n", (int)pilot_module_init(&api));
         }

@@ -14,8 +14,9 @@
  *      state, so it can only be enabled after the probe's log was checked.
  *   5. The live exclusion_manager instance must be set (CINE_EI_MANAGER), and each target counter in range
  *      (1..CINE_EI_MAX_INHIBIT). Then it arms the fuse and lowers each counter by exactly one through Sony's own
- *      set_inh_status(clear) (src = target, so the 1->0 edge notifies as Sony does), re-reading to require
- *      before-1; any mismatch stops with result=failed and the fuse left armed. On success it clears the fuse.
+ *      set_inh_status(clear) (src = target, so the 1->0 edge notifies as Sony does), re-reading the live counter to
+ *      require its confirmed value right before the call and before-1 right after; any mismatch stops with
+ *      result=failed and the fuse left armed. On success it clears the fuse.
  *
  * Every refusal logs result=refused with why and writes nothing; the write step writes only through set_inh_status.
  *
@@ -78,6 +79,21 @@ static const char *counter_read(uintptr_t base, uint32_t pv_id, uint32_t *out)
         snprintf(cine_ei_why, sizeof cine_ei_why, "memory_read failed for the counter at id %u", (unsigned)pv_id);
         return cine_ei_why;
     }
+    return 0;
+}
+
+/* Target i's live counter must read expected, stage saying when ("before" or "after" the clear); otherwise it logs
+ * result=failed and returns 0, and the caller stops with the fuse left armed. */
+static int counter_holds(uintptr_t base, size_t i, uint32_t expected, const char *stage)
+{
+    uint32_t pv = cine_ei_targets[i].pv_id, now = 0;
+    const char *why = counter_read(base, pv, &now);
+    if (!why && now == expected) return 1;
+    if (why)
+        cine_ei_say("result=failed: %s %s the clear; stopped, fuse left armed (no further calls)", why, stage);
+    else
+        cine_ei_say("result=failed: %s counter (id %u) is %u %s the clear, expected %u; stopped, fuse left armed (no "
+                    "further calls)", cine_ei_targets[i].name, (unsigned)pv, (unsigned)now, stage, (unsigned)expected);
     return 0;
 }
 
@@ -161,20 +177,16 @@ PilotStatus pilot_module_init(const PilotApi *api)
         return PILOT_STATUS_OK;
     }
 
-    /* Lower each counter by exactly one through set_inh_status(clear), then require it dropped by exactly one. */
+    /* Lower each counter by exactly one through set_inh_status(clear). Right before each call the live counter must
+     * still read its confirmed value (>= 1, so the clear can't underflow even if an earlier clear moved it), and
+     * right after it must read exactly one less. */
     for (size_t i = 0; i < CINE_EI_TARGET_COUNT; i++) {
         uint32_t pv = cine_ei_targets[i].pv_id;
+        if (!counter_holds(base, i, before[i], "before")) return PILOT_STATUS_OK;
         cine_ei_set_inh_status(base, mgr, pv, pv, 0);   /* src = target; inhibit = 0 clears (counter -= 1) */
-        uint32_t after = 0;
-        why = counter_read(base, pv, &after);
-        if (why || after != before[i] - 1u) {
-            cine_ei_say("result=failed: %s counter (id %u) is %u after the clear, expected %u; stopped, fuse left "
-                        "armed (no further calls)", cine_ei_targets[i].name, (unsigned)pv,
-                        (unsigned)(why ? 0u : after), (unsigned)(before[i] - 1u));
-            return PILOT_STATUS_OK;
-        }
+        if (!counter_holds(base, i, before[i] - 1u, "after")) return PILOT_STATUS_OK;
         cine_ei_say("lowered %s: id %u counter %u -> %u", cine_ei_targets[i].name, (unsigned)pv, (unsigned)before[i],
-                    (unsigned)after);
+                    (unsigned)(before[i] - 1u));
     }
 
     (void)fuse_write("cleared\n");

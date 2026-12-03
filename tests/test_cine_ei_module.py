@@ -320,3 +320,14 @@ def test_emu_cine_ei_a_clear_that_does_not_take_stops_with_the_fuse_armed(cine_e
     assert out["log"][-1] == ("result=failed: Flexible ISO counter (id 11949) is 1 after the clear, expected 0; "
                               "stopped, fuse left armed (no further calls)")
     assert out["diffs"] == []                             # misclear left the counter unchanged
+
+
+def test_emu_cine_ei_rereads_each_counter_right_before_its_clear(cine_ei, guards):
+    """If the live counter moved after the range check (here the first clear also drops Cine EI Quick to 0), it stops
+    before calling set_inh_status on it: no underflow (the emu aborts on one), result=failed, the fuse left armed."""
+    counters = {11949: 1, 11950: 1, 11951: 2}
+    out, _ = _confirmed_run(cine_ei, guards, counters, "cascade 11949 11950")
+    assert out["calls"] == [f"mgr={MGR} src=11949 target=11949 inhibit=0 -> 0"]   # never called on 11950 or 11951
+    assert out["fuse"] == ["armed"]
+    assert out["log"][-1] == ("result=failed: Cine EI Quick counter (id 11950) is 0 before the clear, expected 1; "
+                              "stopped, fuse left armed (no further calls)")

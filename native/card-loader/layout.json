@@ -80,7 +80,7 @@
   "modules/cine_ei/cine_ei_live.h": "7ebe6354df7572c4d120295557b905a65fac0b4e1647d960522a1f517506bdbe",
   "modules/cine_ei/cine_ei_module.h": "7ac2befed47d941d9629692e93327b3f6a48ba461b5aea733d225b97af22aeeb",
   "modules/cine_ei/cine_ei_probe.c": "3dd8689a8015bd8b8033220e0cd94cfa636d9667c3fb2ff475068746e0462354",
-  "modules/cine_ei/cine_ei.c": "3fcd0176bac0bdc5b91d9f8e74cd0b5d1730a0804a38ab75d82a3d5ac0d282b2"
+  "modules/cine_ei/cine_ei.c": "4b02af7015a50bbf0c75650bf7845cb366df82e66980df6630f7acbb506a5180"
  },
  "island": {
   "bytes": 38,
@@ -152,8 +152,8 @@
     "modules/cine_ei/cine_ei_live.h",
     "modules/cine_ei/cine_ei_module.h"
    ],
-   "bytes": 8544,
-   "sha256": "b4d6d35a4df4f8fe607e8b41dd8107be5fb0bb6be44db1219ab4c3e2ab0bfab2"
+   "bytes": 8912,
+   "sha256": "49d609b0122f3917f3dbcd43fb4376a3fff967d8f9bfc25076296951a7773bf1"
   }
  }
 }
