@@ -38,7 +38,7 @@ HEADER = "hd_probe_module.h"
 
 CPAPP_SHA256 = "7b9b137d696e5972d20db7f9119076172ed8e0730805d7f0b4c31b87689e2c2b"
 CP_IMAGE_VA = 0x108000                 # cpapp-b.bin file offset = CP VA - 0x108000 (a7m4/open_gate_sites.py)
-CP_READ_MIN = 0x128000                 # pilot.h: Pilot's cp_mem reads code from 0x00128000
+CP_READ_MIN = 0x128000                 # start of CPAPP-B.BIN's code in CP RAM (pilot.h names it too)
 SIZE_TABLE = 0x0143C734
 SIZE_TABLE_END = 0x0143C8A8
 SIZE_CLASS3_OUTPUT = 0x0143C7BC        # outsz2560_v1's site: 000f7008 = 3840x2160
@@ -100,7 +100,7 @@ def builders(cpapp: bytes, target: int) -> list[tuple[int, int]]:
 
 def guards(cpapp: bytes) -> tuple[Guard, ...]:
     require(hashlib.sha256(cpapp).hexdigest() == CPAPP_SHA256, "HD_PROBE_INPUT", "cpapp-b.bin is not stock 6.02's")
-    out = [Guard(CP_READ_MIN, 64, "the first 64 bytes of the code Pilot's cp_mem reads")]
+    out = [Guard(CP_READ_MIN, 64, "the first 64 bytes of CPAPP-B.BIN's code in CP RAM")]
     for target, name in ((SIZE_TABLE, "size table base"), (SIZE_TABLE_END, "size table end")):
         found = builders(cpapp, target)
         require(found, "HD_PROBE_INPUT", f"no movw/movt builds {target:#x}")

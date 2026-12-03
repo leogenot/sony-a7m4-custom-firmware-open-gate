@@ -30,7 +30,7 @@ typedef struct {
 } hd_probe_guard;
 
 static const hd_probe_guard hd_probe_guards[3] = {
-    {0x128000u, 0u, 64u},  /* the first 64 bytes of the code Pilot's cp_mem reads */
+    {0x128000u, 0u, 64u},  /* the first 64 bytes of CPAPP-B.BIN's code in CP RAM */
     {0x41df3cu, 64u, 12u},  /* movw/movt building the size table base 0x143c734 (first of 83) */
     {0x4307b6u, 76u, 8u},  /* movw/movt building the size table end 0x143c8a8 (first of 28) */
 };
