@@ -51,7 +51,8 @@ writes camera memory: no `memory_patch`, no `cp_mem` write or patch.
 2. Copy the card from this build; power on; wait for the shooting screen.
 3. Within 15 minutes: set File Format XAVC S HD, then for each Rec Frame Rate in turn (24p, 30p, 60p, 120p on NTSC;
    25p, 50p, 100p on PAL) turn the dial to movie, wait 5 seconds on the live view, and note the time and frame rate.
-   Then set XAVC S 4K 24p once (the known reference: drive mode `0x8c0`, readout 7008x3942).
+   Then set XAVC S 4K 24p once, the known reference: drive mode `0x8c0` (NTSC) or `0x880` (PAL), readout 7032x3958,
+   the size open gate's step 2 opens to 7032x4688.
 4. Power off; send `pilot/modules/hd_probe/` (log and every `state<n>.bin`).
 
 Reading it: a frame rate whose state shows drive mode `0x8c0` (NTSC) or `0x880` (PAL) is route A; `0xae0`, `0xb20` or

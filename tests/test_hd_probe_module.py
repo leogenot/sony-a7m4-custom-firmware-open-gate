@@ -120,7 +120,7 @@ def _u16s(*values):
     return struct.pack(f"<{len(values)}H", *values).hex()
 
 
-# 4K 24p as the kit's level 8 reads it on stock 6.02: readout 7008x3942 on drive mode 0x8c0 (research plan's table).
+# Illustrative states: 4K-like on drive mode 0x8c0 (the stage size from the research plan's table), then binned.
 WINDOW_4K = _u16s(7008, 3942, 0, 0, 7008, 3942, 7008, 3942)
 SOURCE_4K = _u16s(7008, 3942) + struct.pack("<II", 0x8C0, 0).hex()
 SCALER = _u16s(7008, 3942, 0, 0, 7008, 3941, 0, 0, 0, 0)
