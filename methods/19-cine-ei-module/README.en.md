@@ -130,8 +130,9 @@ both `.bss` arrays from Sony's own instructions:
   bytes: 28751 `u32` counters, indexed by `param_and_value_id`;
 - values: `adrp x21, 0x7fac000` / `add x19, x21, #0x268` in `init`: 4402 entries of `0x18` bytes, one per parameter.
 
-Both modules first check that `set_inh_status`'s first 12 words and `init`'s 46 + 6 words (every word the
-addresses and sizes come from) hold stock 6.02's; on a mismatch they read nothing from `.bss`.
+Both modules first check six guards, 138 words, against stock 6.02's: `set_inh_status` (42 words) and
+`notify_inh_status` (42), the manager instance's `adrp` and `ldr` (1 + 1), and `init`'s 46 + 6 (every word the
+addresses and sizes come from). On a mismatch they read nothing from `.bss`.
 
 **`cine_ei_probe.so`** is read only: no `memory_patch`, no call into Sony's code, no CP access. Its card directory
 `pilot/modules/cine_ei_probe/` gets:

@@ -179,7 +179,8 @@ def test_emu_probe_logs_the_live_state_and_dumps_it_without_writing_memory(probe
                        "init"])
     fingerprint, data = _fingerprint(COUNTERS)
     assert out["log"][0] == "appFw.so base=0x5500000000"
-    assert out["log"][1] == "guards ok: set_inh_status and init hold stock 6.02's words"
+    assert out["log"][1] == ("guards ok: set_inh_status, notify_inh_status, the manager load and init hold stock 6.02's "
+                             "words")
     assert out["log"][2] == (f"counters appFw.so 0x7f90128 count=28751 nonzero=3 max=7 at id 28750 "
                              f"fingerprint={fingerprint}")
     assert out["log"][3] == f"value 0x3a3 setting_log_shooting: {entry}00000000"

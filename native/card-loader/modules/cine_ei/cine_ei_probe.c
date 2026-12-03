@@ -4,8 +4,9 @@
  * Read only: it never calls memory_patch and never calls into Sony's code. It records what cine_ei.so would act on,
  * so the first camera run can confirm it before anything changes:
  *
- *   - appFw.so's load base, and whether set_inh_status's and init's words are stock 6.02's (cine_ei_module.h). On a
- *     mismatch it reads nothing from .bss and logs result=refused.
+ *   - appFw.so's load base, and whether the guards (set_inh_status, notify_inh_status, the manager instance's adrp
+ *     and ldr, and init: cine_ei_module.h) hold stock 6.02's words. On a mismatch it reads nothing from .bss and logs
+ *     result=refused.
  *   - The exclusion manager's live inhibit counters (one u32 per param_and_value_id): how many are non-zero, the
  *     largest, and the fingerprint cine_ei.so's confirmed file must hold; the whole array goes to counters.bin.
  *   - The value-array entries of Log Shooting, Base ISO, Switch EI and EI Auto/Low/High; the whole array goes to
@@ -88,7 +89,7 @@ PilotStatus pilot_module_init(const PilotApi *api)
         cine_ei_say("result=refused: %s; nothing read from .bss", why);
         return PILOT_STATUS_OK;
     }
-    cine_ei_say("guards ok: set_inh_status and init hold stock 6.02's words");
+    cine_ei_say("guards ok: set_inh_status, notify_inh_status, the manager load and init hold stock 6.02's words");
     char fingerprint[17];
     why = cine_ei_counters_read(base, fingerprint);
     if (!why && api->memory_read(base + CINE_EI_VALUES, values, sizeof values) != PILOT_STATUS_OK)
