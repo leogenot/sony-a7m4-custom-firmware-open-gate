@@ -1,8 +1,9 @@
-# Method 20: 1080p 3:2 open gate at 24p and 60p as a card module (milestone M6, not started)
+# Method 20: 1080p 3:2 open gate at 24p and 60p as a card module (milestone M6, probe built)
 
 Part of the card-loader plan (`sony-a7iv-workspace/plans/card-loader.md`). Built on methods 15–19, beside method 16's
-4K and 5.7K open gate. **Nothing here is built yet.** It gets its own planning round (scope, then interfaces) before any
-code.
+4K and 5.7K open gate. **Built so far: `hd_probe.so`, read only.** `open_gate_hd.so` (24p/25p by route A, 60p refused)
+is not built: its HD output-size site lives only in the coprocessor's runtime RAM, so the probe's dump has to locate it
+first (see "Not built yet").
 
 ## Goal
 
@@ -24,6 +25,59 @@ The offline research of 24 November (`sony-a7iv-workspace/plans/open-gate-hd-res
     readout exists to borrow; the only 3:2 binned readout (`0x5002`, 2x, 3504x2336) would cap the frame rate. New sensor
     work, high risk. **60p most likely needs this route**, so 60p 3:2 may not be reachable.
 - `alpha-hd-probe-0.1` was built to answer that on the camera (read-only); it has not run.
+
+## The probe: `hd_probe.so` (read only)
+
+Loaded after the Cine EI modules (`pilot/modules.json`). At start-up it checks that the coprocessor code it relies on
+holds stock 6.02's bytes (the first 64 bytes Pilot's `cp_mem` reads, and the `movw`/`movt` pairs at CP `0x41df3c` and
+`0x4307b6` that build the movie size table's base `0x143c734` and end `0x143c8a8`); on any other byte it logs
+`result=refused` and reads nothing else. Then, every second for 15 minutes, it reads the state the kit's read-only levels
+8 and 15 report, all through `cp_mem->read`:
+
+| CP address | What |
+| --- | --- |
+| `0x011d1194` | readout W x H, crop start, crop W x H, front end W x H |
+| `0x011d11ac` | size source W x H and the **drive-mode id** |
+| `0x0145091c` | second scaler: input, window start and size |
+| `0x0143c734..0x0143c8a8` | the movie size table (`0x143c7bc` is the 4K class the kit's `outsz2560_v1` edits) |
+
+Each time any byte changes it logs three lines to `pilot/modules/hd_probe/log` (`state <n>: drive_mode=... readout=WxH
+...`, the scaler, size class 3's output) and writes the raw 420 bytes to `pilot/modules/hd_probe/state<n>.bin`. It never
+writes camera memory: no `memory_patch`, no `cp_mem` write or patch.
+
+### Camera procedure (probe first, per frame rate)
+
+1. Open gate off: `pilot/modules/open_gate/mode.txt` absent or `off`.
+2. Copy the card from this build; power on; wait for the shooting screen.
+3. Within 15 minutes: set File Format XAVC S HD, then for each Rec Frame Rate in turn (24p, 30p, 60p, 120p on NTSC;
+   25p, 50p, 100p on PAL) turn the dial to movie, wait 5 seconds on the live view, and note the time and frame rate.
+   Then set XAVC S 4K 24p once (the known reference: drive mode `0x8c0`, readout 7008x3942).
+4. Power off; send `pilot/modules/hd_probe/` (log and every `state<n>.bin`).
+
+Reading it: a frame rate whose state shows drive mode `0x8c0` (NTSC) or `0x880` (PAL) is route A; `0xae0`, `0xb20` or
+`0xbc0` (readout 2334x1314) is route B. The `state<n>.bin` size table, compared between the HD and 4K states, is what
+locates HD's size class for `open_gate_hd.so`'s output-size step.
+
+### Mac evidence
+
+- `tests/test_hd_probe_module.py`: the committed header regenerates from stock 6.02's `cpapp-b.bin`; the guards are
+  stock bytes inside Pilot's CP read range; the reads are runtime RAM beyond the loaded image; `0x143c7bc` is
+  `outsz2560_v1`'s site; on the host emulator the probe logs each state change, refuses on any non-stock guard byte or
+  without a CP read, stops on a failed read, and makes no camera write.
+- `tests/test_card_loader.py`: `hd_probe.so` builds reproducibly with the pinned Zig, exports only
+  `pilot_module_init`, needs only libc/libpthread, and is pinned in `native/card-loader/layout.json` after `cine_ei.so`.
+
+## Not built yet: `open_gate_hd.so`
+
+Planned: its own `pilot/modules/open_gate_hd/mode.txt` (`24p` or `60p`), refusing while open gate's own `mode.txt` is on;
+24p/25p by route A (open gate's steps 1 and 2, then HD output size 1920x1080 -> 1920x1280, the A7 IV's XAVC S HD
+descriptors and profiles at 1280 with Level >= 5.0, libmpr's HD comb rows 1, 3, 6, 8, 10 and MP4 sizes, rear screen as
+4K); 60p refused with "60p needs the probe's readout result". What blocks it on the Mac:
+
+- **Output size (step 3):** the size table is coprocessor runtime RAM (beyond `cpapp-b.bin`'s image, which ends at CP
+  `0x1084110`), so no stock file holds the HD class's old bytes; the kit pinned 4K's (`000f7008` at `0x143c7bc`) from a
+  camera read. The probe's `state<n>.bin` gives the same for HD.
+- **Encoder (step 4):** av-cam.bin's 221 HD descriptors are multi-model; the A7 IV's subset is not identified yet.
 
 ## Questions for its planning round
 
