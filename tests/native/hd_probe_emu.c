@@ -179,8 +179,9 @@ int main(void)
     setvbuf(stdout, 0, _IOLBF, 0);
     cpram = malloc(CP_BYTES);
     memset(cpram, 0x5a, CP_BYTES);
-    dmabuf = mmap(0, 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    mprotect(dmabuf + 0x1000, 0x1000, PROT_NONE);   /* a read past the 4 KB buffer faults */
+    /* Exactly the 4 KB DMA buffer, from the heap, so AddressSanitizer catches any access past it. (A PROT_NONE guard
+     * page does nothing on 16 KB-page Macs: mprotect of 4 KB inside a 16 KB page fails with EINVAL.) */
+    dmabuf = aligned_alloc(0x1000, 0x1000);
     uint8_t *before = malloc(CP_BYTES);
     while (fgets(line, sizeof line, stdin)) {
         unsigned va, poll;
