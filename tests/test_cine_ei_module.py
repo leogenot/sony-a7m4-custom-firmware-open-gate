@@ -293,8 +293,9 @@ def test_emu_cine_ei_in_range_lowers_each_counter_through_set_inh_status(cine_ei
     assert out["calls"] == [f"mgr={MGR} src={pv} target={pv} inhibit=0 -> {counters[pv] - 1}" for pv, _ in TARGETS]
     assert [line for line in out["log"] if line.startswith("lowered")] == [
         f"lowered {name}: id {pv} counter {counters[pv]} -> {counters[pv] - 1}" for pv, name in TARGETS]
-    assert out["log"][-1] == ("result=ok: lowered 3 Log Shooting inhibit counters by 1 through set_inh_status; restart "
-                              "and check Log Shooting Setting (Flexible ISO / Cine EI Quick / Cine EI)")
+    assert out["log"][-1] == ("result=ok: lowered 3 Log Shooting inhibit counters by 1, live now: check Log Shooting "
+                              "Setting in this session (a restart drops it); set it back to Off before removing the "
+                              "card or enable (fuse cleared)")
     # Exactly the three counters moved, each down by one; no raw patch.
     assert {d.split()[0] for d in out["diffs"]} == {f"{0x7F90128 + 4 * pv:#x}" for pv, _ in TARGETS}
     assert out["patches"] == []

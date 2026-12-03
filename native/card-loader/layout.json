@@ -80,7 +80,7 @@
   "modules/cine_ei/cine_ei_live.h": "7ebe6354df7572c4d120295557b905a65fac0b4e1647d960522a1f517506bdbe",
   "modules/cine_ei/cine_ei_module.h": "7ac2befed47d941d9629692e93327b3f6a48ba461b5aea733d225b97af22aeeb",
   "modules/cine_ei/cine_ei_probe.c": "3dd8689a8015bd8b8033220e0cd94cfa636d9667c3fb2ff475068746e0462354",
-  "modules/cine_ei/cine_ei.c": "1e7688d593558473d25dfe0eab83b4bd88fb2eccedc64252b4a4b7c80a1ad63a"
+  "modules/cine_ei/cine_ei.c": "ccd6aa0c13405646376aa0b32d92a2659377ef8bda65405d5d095449deb2e10b"
  },
  "island": {
   "bytes": 38,

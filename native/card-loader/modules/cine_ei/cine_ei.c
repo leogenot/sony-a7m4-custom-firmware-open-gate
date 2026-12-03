@@ -206,7 +206,8 @@ PilotStatus pilot_module_init(const PilotApi *api)
     }
 
     (void)fuse_write("cleared\n");
-    cine_ei_say("result=ok: lowered %u Log Shooting inhibit counters by 1 through set_inh_status; restart and check "
-                "Log Shooting Setting (Flexible ISO / Cine EI Quick / Cine EI)", (unsigned)CINE_EI_TARGET_COUNT);
+    cine_ei_say("result=ok: lowered %u Log Shooting inhibit counters by 1, live now: check Log Shooting Setting in "
+                "this session (a restart drops it); set it back to Off before removing the card or enable (fuse "
+                "cleared)", (unsigned)CINE_EI_TARGET_COUNT);
     return PILOT_STATUS_OK;
 }

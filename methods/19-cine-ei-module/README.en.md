@@ -185,10 +185,23 @@ on the host (`-DCINE_EI_WRITE_STEP=1` in `tests/test_cine_ei_module.py`); the pr
    `pilot/modules/cine_ei/module.log`
    (`result=off` expected). Expected: `guards ok`, a non-zero counter count, and the camera behaves as stock. Check
    that `counters.bin` holds ≥ 1 at ids 11949/11950/11951 (the write targets).
-3. Write `on` to `cine_ei/enable` and the probe's counter fingerprint to `cine_ei/confirmed`, boot, wait for the
-   loader, power off. `cine_ei/module.log` should show each target `lowered … counter N -> N-1` and `result=ok`.
-4. Check that Log Shooting Setting now offers Flexible ISO / Cine EI Quick / Cine EI; with the card out the camera is
-   stock (the counters are `.bss`, rebuilt every boot).
+3. Write `on` to `cine_ei/enable` and the probe's counter fingerprint to `cine_ei/confirmed`, boot and wait for the
+   loader; **don't power off**. In this build `cine_ei/module.log` ends with `result=refused: write step disabled …`
+   and steps 4–6 don't apply yet. With the write step on, it shows each target `lowered … counter N -> N-1` and
+   `result=ok`.
+4. The change is live at once, so check in the **same session**, with no restart: Log Shooting Setting should offer
+   Flexible ISO / Cine EI Quick / Cine EI. A restart drops the change (the counters are `.bss`, rebuilt every boot).
+   The next boot lowers them again only if the whole counter array still matches `confirmed`, and choosing a Log
+   Shooting value may itself change that array, so after a restart expect `confirmed` to need the probe's new
+   fingerprint.
+5. Before removing the card or the `enable` file, set Log Shooting Setting back to **Off**. The setting
+   (`0x02cf1443`) is saved and kept across cold boots (`sony-a7iv-feature-research/docs/LUT.md`, "camera accepts
+   `0x02cf1443=01`, saves it, and retains it across a cold boot"), so otherwise the stock camera keeps a Log Shooting
+   value its gate omits. This repo has no tool that writes `0x02cf1443` back, so use the menu.
+6. The fuse only covers the write itself: it is armed while the three counters are lowered and cleared on
+   `result=ok`, so it does not cover a crash or reset later in that session. If the camera resets or hangs after
+   `result=ok`, remove the card or delete `cine_ei/enable` before the next boot. Otherwise that boot lowers the
+   counters again if the fingerprint still matches.
 
 ## Questions for its planning round
 
