@@ -218,7 +218,7 @@ PilotStatus pilot_module_init(const PilotApi *api)
 {
     if (!api || !api->mlog || !api->mlog->print) return PILOT_STATUS_INVALID_ARGUMENT;
     ogm_api = api;
-    char text[16] = {0};
+    char text[OPEN_GATE_MODE_MAX_BYTES + 1] = {0};   /* Pilot's read refuses a longer file: off */
     PilotStatus read = api->file && api->file->read ? api->file->read(api->file, "mode.txt", text, sizeof text)
                                                     : PILOT_STATUS_UNSUPPORTED;
     og_mode mode = read == PILOT_STATUS_OK ? parse_mode(text) : OG_OFF;

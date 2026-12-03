@@ -38,4 +38,19 @@ static inline int open_gate_mode_from_read(const char *text, size_t used)
     return used > OPEN_GATE_MODE_MAX_BYTES ? OPEN_GATE_MODE_OFF : open_gate_mode_parse(text);
 }
 
+/* Reads an open mode.txt the way open gate does: up to OPEN_GATE_MODE_MAX_BYTES + 1 bytes through `read` (an Fsys_Read
+ * style function: handle, buffer, length; returns bytes read, 0 at the end, < 0 on error), so a longer file is off.
+ * The caller opens and closes the file. */
+static inline int open_gate_mode_read(int (*read)(void *handle, void *buffer, size_t length), void *handle)
+{
+    char text[OPEN_GATE_MODE_MAX_BYTES + 2] = {0};
+    size_t used = 0;
+    int count;
+    while (used < OPEN_GATE_MODE_MAX_BYTES + 1 &&
+           (count = read(handle, text + used, OPEN_GATE_MODE_MAX_BYTES + 1 - used)) > 0)
+        used += (size_t)count;
+    text[used] = 0;
+    return open_gate_mode_from_read(text, used);
+}
+
 #endif
