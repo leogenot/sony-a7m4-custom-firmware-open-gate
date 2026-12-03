@@ -176,7 +176,8 @@ def test_compile_native_matches_its_pins_and_stays_within_the_camera_limits(nati
     assert isinstance(native, Native)
     assert digest(native.island) == lay["island"]["sha256"]
     assert digest(native.loader) == lay["loader"]["sha256"]
-    assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so", "open_gate.so", "menu.so", "dci.so"}
+    assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so", "open_gate.so", "menu.so", "dci.so",
+                                                         "cine_ei_probe.so", "cine_ei.so"}
     assert list(native.modules) == list(lay["modules"])          # modules.json order
     for name, data in native.modules.items():
         assert digest(data) == lay["modules"][name]["sha256"]
@@ -204,7 +205,18 @@ def test_dci_module_exports_only_its_init_and_needs_only_libc_libdl(native):
     elf = _check_shared_elf(native.modules["dci.so"], label="dci.so")
     assert elf["exports"] == {"pilot_module_init"}
     assert set(elf["needed"]) <= {"libc.so.6", "libdl.so.2"}
-    assert list(_layout()["modules"])[-2:] == ["menu.so", "dci.so"]   # loaded last, after menu.so
+    order = list(_layout()["modules"])
+    assert order.index("menu.so") + 1 == order.index("dci.so")   # loaded after menu.so
+
+
+@needs_zig
+def test_cine_ei_modules_export_only_their_init_and_need_only_libc(native):
+    """M5 route B: the probe, then cine_ei.so, after dci.so (tests/test_cine_ei_module.py runs it on the host)."""
+    order = list(_layout()["modules"])
+    assert order[order.index("dci.so") + 1:] == ["cine_ei_probe.so", "cine_ei.so"]
+    for name in order[order.index("dci.so") + 1:]:
+        elf = _check_shared_elf(native.modules[name], label=name)
+        assert elf["exports"] == {"pilot_module_init"} and set(elf["needed"]) == {"libc.so.6"}, name
 
 
 def test_check_sources_pins_every_file_a_module_includes():
@@ -329,7 +341,8 @@ def test_build_writes_every_pinned_module_to_the_card_in_manifest_order(built):
     lay = _layout()
     card = out / "card/pilot"
     assert json.loads((card / "modules.json").read_text()) == {
-        "modules": ["hello.so", "probe.so", "open_gate.so", "menu.so", "dci.so"]}
+        "modules": ["hello.so", "probe.so", "open_gate.so", "menu.so", "dci.so", "cine_ei_probe.so",
+                    "cine_ei.so"]}
     assert sorted(p.name for p in card.iterdir()) == sorted(["modules.json", *lay["modules"]])
     for name, spec in lay["modules"].items():
         assert sha256(card / name) == spec["sha256"] == report["modules"][name]["sha256"]
