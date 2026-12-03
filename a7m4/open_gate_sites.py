@@ -233,12 +233,13 @@ def _spans(old: bytes, new: bytes) -> list[tuple[int, int]]:
     return [(s, e) for s, e in spans]
 
 
-def compile_image(designs: Path, stored_record: Path) -> SiteImage:
-    """All four presets; each run split where another preset's run starts or ends, so overlapping runs coincide."""
+def compile_image(designs: Path, stored_record: Path, *, prepend: tuple[Run, ...] = ()) -> SiteImage:
+    """All four presets; each run split where another preset's run starts or ends, so overlapping runs coincide.
+    prepend: runs every preset applies first (the card module's step 1 in CP RAM)."""
     record = json.loads(Path(stored_record).read_text("utf-8"))
     raw: dict[tuple[Mode, Family], list[Run]] = {}
     for (mode, family), names in PRESETS.items():
-        runs: list[Run] = []
+        runs: list[Run] = list(prepend)
         for name in names:
             design = load_design(designs, name)
             patch = None

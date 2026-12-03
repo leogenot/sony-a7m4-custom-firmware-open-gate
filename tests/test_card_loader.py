@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from a7m4.common import ToolError, digest, sha256
-from a7m4.card_loader import Native, _layout, build, compile_native, compose_hook
+from a7m4.card_loader import Native, _check_shared_elf, _check_sources, _layout, build, compile_native, compose_hook
 from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -176,10 +176,31 @@ def test_compile_native_matches_its_pins_and_stays_within_the_camera_limits(nati
     assert isinstance(native, Native)
     assert digest(native.island) == lay["island"]["sha256"]
     assert digest(native.loader) == lay["loader"]["sha256"]
-    assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so"}
+    assert set(native.modules) == set(lay["modules"]) == {"hello.so", "probe.so", "open_gate.so"}
     assert list(native.modules) == list(lay["modules"])          # modules.json order
     for name, data in native.modules.items():
         assert digest(data) == lay["modules"][name]["sha256"]
+
+
+@needs_zig
+def test_open_gate_module_exports_only_its_init_and_needs_only_libc_libdl_libpthread(native):
+    elf = _check_shared_elf(native.modules["open_gate.so"], label="open_gate.so")
+    assert elf["exports"] == {"pilot_module_init"}          # beta's og_* code stays hidden inside the module
+    assert elf["needed"] == ["libc.so.6", "libdl.so.2", "libpthread.so.0"]
+    assert elf["glibc_versions"] == ["GLIBC_2.17"]
+
+
+def test_check_sources_pins_every_file_a_module_includes():
+    lay = _layout()
+    assert "../open-gate/og_mem.c" in lay["modules"]["open_gate.so"]["includes"]
+    lay["sources"]["../open-gate/og_mem.c"] = "0" * 64
+    with pytest.raises(ToolError) as error:
+        _check_sources(lay)
+    assert error.value.code == "CL_SOURCE"
+    lay = _layout()
+    del lay["sources"]["modules/open_gate/og_module.h"]
+    with pytest.raises(ToolError):
+        _check_sources(lay)
 
 
 @needs_zig
@@ -283,6 +304,17 @@ def test_build_outputs_a_package_that_verifies_with_the_published_key(built):
     assert report["camera_io"] is False and report["camera_tested"] is False
     data = json.loads((out / "verification.json").read_text())
     assert data["output_sha256"] == sha256(out / "BODYDATA.DAT")
+
+
+@needs_build
+def test_build_writes_every_pinned_module_to_the_card_in_manifest_order(built):
+    out, report = built
+    lay = _layout()
+    card = out / "card/pilot"
+    assert json.loads((card / "modules.json").read_text()) == {"modules": ["hello.so", "probe.so", "open_gate.so"]}
+    assert sorted(p.name for p in card.iterdir()) == sorted(["modules.json", *lay["modules"]])
+    for name, spec in lay["modules"].items():
+        assert sha256(card / name) == spec["sha256"] == report["modules"][name]["sha256"]
 
 
 @needs_build
