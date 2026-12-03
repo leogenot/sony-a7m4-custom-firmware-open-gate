@@ -35,6 +35,39 @@ HEADER = "cine_ei_module.h"
 
 APPFW_SHA256 = "1e1b9202eaa69198f20df03dbfdab2f103b206cc4ebcd2e7bd817e6a710018a2"
 
+_R_AARCH64_RELATIVE = 1027
+
+# The generated PRM_*/VAL_* name-pointer array (relocated string pointers, 8 bytes each), indexed by
+# param_and_value_id. prm_name() reads it; it resolves value nodes (VAL_*) as well as parameters (PRM_*).
+NAME_TABLE = 0x575DFE0
+# The type table [0x5a27710] -> 0x43a3e88 (8-byte entries {kind, value}, indexed by param_and_value_id). A value node
+# has kind 4 and holds its enum value; set_inh_status's inhibit counter is indexed by that same id.
+TYPE_TABLE_SLOT = 0x5A27710
+
+# exclusion_manager::set_inh_status(mgr, src, target, inhibit) and its 1->0 clear listener notify_inh_status.
+SET_INH_STATUS_VA = 0x24D0514
+NOTIFY_INH_STATUS_VA = 0x24D03C8
+# The live exclusion_manager instance pointer, read from appFw.so .bss. run_exclusion reaches it as
+#   adrp x24, 0x7fc6000 (0x252fb88) ; ldr x0, [x24, #0xaf8] (0x252fc34)  => .bss 0x7fc6af8.
+# Both words are guarded, so the module only trusts the slot on a build whose code still computes it.
+MANAGER_ADRP_VA = 0x252FB88
+MANAGER_LDR_VA = 0x252FC34
+
+# The model-difference registry (tests/test_cine_ei_map.py): 16-byte records {body ptr, rule id, target param id}.
+# The number of records targeting Log Shooting (0x3a3) caps how many rules can raise one of its counters; it is the
+# sanity ceiling the write step refuses above (a larger live counter means a state it did not expect).
+REGISTRY_BEGIN = 0x51600D0
+REGISTRY_END = 0x54A61E0
+LOG_SHOOTING_PARAM = 0x3A3
+
+# Log Shooting's own value nodes (param 0x3a3). Class LS omits Log Shooting, so the exclusion manager inhibits values
+# 1..3; the write step lowers exactly these counters. The ids are derived from the name + type tables, not assumed.
+TARGET_VALUES = (
+    (1, "VAL_setting_log_shooting_LOG_SHOOTING_FLEXIBLE_ISO", "Flexible ISO"),
+    (2, "VAL_setting_log_shooting_LOG_SHOOTING_CINE_EI_QUICK", "Cine EI Quick"),
+    (3, "VAL_setting_log_shooting_LOG_SHOOTING_CINE_EI", "Cine EI"),
+)
+
 
 @dataclass(frozen=True)
 class Guard:
@@ -43,9 +76,12 @@ class Guard:
     what: str
 
 
-# Stock 6.02 code whose words must read back unchanged before either module reads .bss.
+# Stock 6.02 code whose words must read back unchanged before either module reads .bss or calls Sony's code.
 GUARDS = (
-    Guard(0x24D0514, 12, "exclusion_manager::set_inh_status: counter base and ++ (0x24d0514..0x24d0543)"),
+    Guard(0x24D0514, 42, "exclusion_manager::set_inh_status: counter base, ++/-- and notify tail-calls (0x24d0514..0x24d05bb)"),
+    Guard(0x24D03C8, 42, "exclusion_manager::notify_inh_status: the 1->0 clear listener dispatch (0x24d03c8..0x24d046f)"),
+    Guard(MANAGER_ADRP_VA, 1, "exclusion_manager instance: adrp x24, 0x7fc6000"),
+    Guard(MANAGER_LDR_VA, 1, "exclusion_manager instance: ldr x0, [x24, #0xaf8]"),
     Guard(0x24D2118, 46, "exclusion_manager::init: value array base, its 4402 entries and stride (0x24d2118..0x24d21cf)"),
     Guard(0x24D21F8, 6, "exclusion_manager::init: counter array clear (0x24d21f8..0x24d220f)"),
 )
@@ -114,8 +150,75 @@ def _words(appfw: bytes, guard: Guard) -> tuple[int, ...]:
     return struct.unpack(f"<{guard.words}I", _Elf(appfw).read(guard.va, 4 * guard.words))
 
 
+def _ldr_imm(word: int) -> int:
+    """Byte offset of an ldr (unsigned immediate, 64-bit): ldr xt, [xn, #imm]."""
+    require(word & 0xFFC00000 == 0xF9400000, "CINE_EI_INPUT", f"{word:#010x} is not ldr (64-bit, unsigned imm)")
+    return ((word >> 10) & 0xFFF) * 8
+
+
+@dataclass(frozen=True)
+class Target:
+    pv_id: int    # value-node param_and_value_id; the inhibit counter index
+    value: int    # the Log Shooting enum value (1 Flexible ISO, 2 Cine EI Quick, 3 Cine EI)
+    label: str
+
+
+def _name(elf: "_Elf", relocs: dict, i: int) -> str | None:
+    info = relocs.get(NAME_TABLE + i * 8)
+    if info is None or info[0] != _R_AARCH64_RELATIVE:
+        return None
+    o = elf.offset(info[1], 1)
+    return elf.data[o:elf.data.index(b"\0", o)].decode("latin1")
+
+
+def _type_entry(elf: "_Elf", relocs: dict, i: int) -> tuple[int, int]:
+    base = relocs[TYPE_TABLE_SLOT][1]
+    return struct.unpack("<II", elf.read(base + i * 8, 8))  # (kind, value)
+
+
+def targets(appfw: bytes) -> tuple[Target, ...]:
+    """Log Shooting's value-node ids, derived from the name table and checked against the type table."""
+    require(hashlib.sha256(appfw).hexdigest() == APPFW_SHA256, "CINE_EI_INPUT", "appFw.so is not stock 6.02's")
+    elf = _Elf(appfw)
+    relocs = elf.relocations()
+    by_name = {}
+    i = 0
+    while relocs.get(NAME_TABLE + i * 8) is not None:
+        by_name[_name(elf, relocs, i)] = i
+        i += 1
+    out = []
+    for value, name, label in TARGET_VALUES:
+        pv_id = by_name.get(name)
+        require(pv_id is not None, "CINE_EI_INPUT", f"{name} is not in the name table")
+        kind, val = _type_entry(elf, relocs, pv_id)
+        require(kind == 4 and val == value, "CINE_EI_INPUT",
+                f"type[{pv_id}] is {kind},{val}, not value node {value}")
+        out.append(Target(pv_id, value, label))
+    return tuple(out)
+
+
+def manager(appfw: bytes) -> int:
+    """The exclusion_manager instance pointer's .bss VA, decoded from run_exclusion's adrp + ldr."""
+    require(hashlib.sha256(appfw).hexdigest() == APPFW_SHA256, "CINE_EI_INPUT", "appFw.so is not stock 6.02's")
+    elf = _Elf(appfw)
+    adrp, ldr = struct.unpack("<I", elf.read(MANAGER_ADRP_VA, 4))[0], struct.unpack("<I", elf.read(MANAGER_LDR_VA, 4))[0]
+    require(adrp & 0x1F == (ldr >> 5) & 0x1F, "CINE_EI_INPUT", "the manager ldr base is not the adrp register")
+    return _adrp(adrp, MANAGER_ADRP_VA) + _ldr_imm(ldr)
+
+
+def inhibit_ceiling(appfw: bytes) -> int:
+    """How many model-difference registry records target Log Shooting (0x3a3): the counter sanity ceiling."""
+    elf = _Elf(appfw)
+    rows = elf.read(REGISTRY_BEGIN, REGISTRY_END - REGISTRY_BEGIN)
+    return sum(1 for off in range(0, len(rows), 16)
+               if struct.unpack_from("<I", rows, off + 12)[0] == LOG_SHOOTING_PARAM)
+
+
 def header(appfw: bytes) -> str:
     lay = layout(appfw)
+    mgr = manager(appfw)
+    tgs = targets(appfw)
+    ceiling = inhibit_ceiling(appfw)
     flat, rows, at = [], [], 0
     for g in GUARDS:
         words = _words(appfw, g)
@@ -124,6 +227,7 @@ def header(appfw: bytes) -> str:
         at += g.words
     body = "\n".join("    " + ", ".join(f"{w:#010x}u" for w in flat[i:i + 6]) + "," for i in range(0, len(flat), 6))
     params = "\n".join(f'    {{{pid:#x}u, "{name}"}},' for pid, name in PARAMS)
+    tgt_rows = "\n".join(f'    {{{t.pv_id}u, {t.value}u, "{t.label}"}},' for t in tgs)
     return ("/* Generated by a7m4/cine_ei_module.py from stock 6.02's appFw.so; tests/test_cine_ei_module.py regenerates\n"
             " * it. Do not edit. */\n"
             "#ifndef CINE_EI_MODULE_H\n#define CINE_EI_MODULE_H\n#include <stdint.h>\n\n"
@@ -134,13 +238,22 @@ def header(appfw: bytes) -> str:
             f"#define CINE_EI_VALUES {lay.values:#x}u         /* per-parameter value array */\n"
             f"#define CINE_EI_VALUE_STRIDE {lay.value_stride}u\n"
             f"#define CINE_EI_PARAM_COUNT {lay.param_count}u\n\n"
-            "/* Code that must hold its stock 6.02 words before .bss is read: words[first .. first + count). */\n"
+            "/* The live exclusion_manager instance pointer (appFw.so .bss VA; the module adds the load base), and the\n"
+            " * exclusion_manager::set_inh_status method the write step calls to lower a counter through Sony's code. */\n"
+            f"#define CINE_EI_MANAGER {mgr:#x}u\n"
+            f"#define CINE_EI_SET_INH_STATUS {SET_INH_STATUS_VA:#x}u\n"
+            f"#define CINE_EI_MAX_INHIBIT {ceiling}u   /* model-difference records targeting Log Shooting (0x3a3) */\n\n"
+            "/* Code that must hold its stock 6.02 words before .bss is read or Sony's code is called: "
+            "words[first .. first + count). */\n"
             "typedef struct {\n    uint32_t va;\n    uint32_t first;\n    uint32_t count;\n} cine_ei_guard;\n\n"
             f"static const cine_ei_guard cine_ei_guards[{len(GUARDS)}] = {{\n" + "\n".join(rows) + "\n};\n\n"
             f"static const uint32_t cine_ei_guard_words[{len(flat)}] = {{\n{body}\n}};\n\n"
             "/* Parameters whose value-array entry cine_ei_probe.so logs. */\n"
             "typedef struct {\n    uint32_t id;\n    const char *name;\n} cine_ei_param;\n\n"
             f"static const cine_ei_param cine_ei_params[{len(PARAMS)}] = {{\n{params}\n}};\n\n"
+            "/* Log Shooting values the LS-class gate inhibits; cine_ei.so lowers each counter (index = pv_id) by 1. */\n"
+            "typedef struct {\n    uint32_t pv_id;\n    uint32_t value;\n    const char *name;\n} cine_ei_target;\n\n"
+            f"static const cine_ei_target cine_ei_targets[{len(tgs)}] = {{\n{tgt_rows}\n}};\n\n"
             "#endif\n")
 
 

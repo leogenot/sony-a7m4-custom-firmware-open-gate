@@ -10,10 +10,13 @@
  *   val <param> <hex>     the value-array entry of parameter <param> starts with these bytes
  *   file <name> <text>    the module's own card file <name> holds <text> (\n for newline)
  *   nobase                appFw.so is not loaded
+ *   nomgr                 the exclusion_manager instance pointer (CINE_EI_MANAGER) is null
+ *   misclear              set_inh_status stops lowering the counter (a clear that does not take)
  *   init                  pilot_module_init
  *
  * Report, as it happens: "log <line>", "fuse <text>" per fuse write, "w <name> <length> <fnv1a64>" per write_bytes,
- * "p <va>" per memory_patch call. At the end: "d <va> <byte>" per memory byte that differs from its seed, "end".
+ * "p <va>" per memory_patch call, "s mgr=.. src=.. target=.. inhibit=.. -> <counter>" per set_inh_status call. At the
+ * end: "d <va> <byte>" per memory byte that differs from its seed, "end".
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -25,13 +28,15 @@
 
 #define APPFW_BASE ((uintptr_t)0x5500000000ull)
 
-static struct window { uint32_t va, n; uint8_t *bytes, *seed; } windows[8];
+static struct window { uint32_t va, n; uint8_t *bytes, *seed; } windows[16];
 static unsigned window_count;
 static int no_base;
+static int mis_clear;               /* when set, set_inh_status leaves the counter unchanged (a failed clear) */
+static struct window *g_counters;   /* the inhibit counter array, so the fake set_inh_status can reach it */
 
 static struct window *window_new(uint32_t va, uint32_t n)
 {
-    if (window_count == 8) exit(2);
+    if (window_count == 16) exit(2);
     struct window *w = &windows[window_count++];
     w->va = va;
     w->n = n;
@@ -65,6 +70,19 @@ static PilotStatus memory_patch(uintptr_t address, const void *expected, const v
     (void)expected, (void)replacement, (void)length;
     printf("p %#lx\n", (unsigned long)(address - APPFW_BASE));
     return PILOT_STATUS_SYSTEM;
+}
+
+/* The host stand-in for exclusion_manager::set_inh_status: clear (inhibit==0) lowers the target counter by one and
+ * aborts on underflow, as the real cpp:1816 assert does; it records the call as "s ...". base/mgr/src are reported. */
+void cine_ei_set_inh_status(uintptr_t base, uintptr_t mgr, uint32_t src, uint32_t target, uint32_t inhibit)
+{
+    (void)base;
+    int32_t c;
+    memcpy(&c, g_counters->bytes + 4u * target, 4);
+    c += inhibit ? 1 : -1;
+    printf("s mgr=%#lx src=%u target=%u inhibit=%u -> %d\n", (unsigned long)mgr, src, target, inhibit, c);
+    if (c < 0) { printf("UNDERFLOW target=%u\n", target); exit(3); }
+    if (!mis_clear) memcpy(g_counters->bytes + 4u * target, &c, 4);
 }
 
 static struct card_file { char name[32]; char text[64]; int used; } files[8];
@@ -135,6 +153,11 @@ int main(void)
                     "emu"};
     struct window *counters = window_new(CINE_EI_COUNTERS, CINE_EI_COUNTER_COUNT * 4u);
     struct window *values = window_new(CINE_EI_VALUES, CINE_EI_PARAM_COUNT * CINE_EI_VALUE_STRIDE);
+    struct window *manager = window_new(CINE_EI_MANAGER, 8u);   /* the exclusion_manager instance pointer slot */
+    g_counters = counters;
+    uint64_t mgr_ptr = 0xC0FFEE00ull;                          /* a non-null live instance, as after boot */
+    memcpy(manager->bytes, &mgr_ptr, 8);
+    memcpy(manager->seed, &mgr_ptr, 8);
     static char line[8192], word[16], arg[8000], hex[8000];
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\n")] = 0;
@@ -167,6 +190,11 @@ int main(void)
             f->text[k] = 0;
         } else if (!strcmp(word, "nobase")) {
             no_base = 1;
+        } else if (!strcmp(word, "nomgr")) {
+            memset(manager->bytes, 0, 8);          /* the exclusion_manager instance is not live */
+            memset(manager->seed, 0, 8);
+        } else if (!strcmp(word, "misclear")) {
+            mis_clear = 1;                         /* set_inh_status no longer lowers the counter */
         } else if (!strcmp(word, "init")) {
             printf("init %d\n", (int)pilot_module_init(&api));
         }

@@ -1,21 +1,23 @@
 /*
  * The Cine EI card module (plans/card-loader.md, milestone M5 route B). GPL-3.0-only.
  *
- * Opt-in and, in this build, gated shut: it writes nothing. Lifting the A7 IV's Log Shooting gate means lowering the
- * exclusion manager's live inhibit counters for Log Shooting's Cine EI values, and which param_and_value_ids those
- * are is not derivable from stock 6.02's file on the Mac (methods/19-cine-ei-module, "Route B"). So, in order:
+ * Opt-in. Lifting the A7 IV's Log Shooting gate means lowering the exclusion manager's live inhibit counters for Log
+ * Shooting's values 1..3 (Flexible ISO, Cine EI Quick, Cine EI), which class LS omits. Their value-node ids and the
+ * manager instance are decoded from stock 6.02 in cine_ei_module.h. In order:
  *
  *   1. pilot/modules/cine_ei/enable must hold exactly "on" (blanks around are trimmed); otherwise result=off and
  *      nothing is read.
  *   2. The module's own fuse (pilot/modules/cine_ei/fuse) must not be armed.
- *   3. set_inh_status's and init's words must be stock 6.02's (cine_ei_live.h), or nothing in .bss is read.
+ *   3. set_inh_status's, notify_inh_status's, init's and the manager-load words must be stock 6.02's
+ *      (cine_ei_live.h), or nothing in .bss is read and nothing is written.
  *   4. pilot/modules/cine_ei/confirmed must hold the counter fingerprint cine_ei_probe.so printed for this camera
  *      state, so it can only be enabled after the probe's log was checked.
- *   5. Then it refuses: no target param_and_value_id is pinned yet. The write step (counters lowered through Sony's
- *      own set_inh_status, each read in range first, never below 0, fuse armed) comes with the ids the probe's dump
- *      settles.
+ *   5. The live exclusion_manager instance must be set (CINE_EI_MANAGER), and each target counter in range
+ *      (1..CINE_EI_MAX_INHIBIT). Then it arms the fuse and lowers each counter by exactly one through Sony's own
+ *      set_inh_status(clear) (src = target, so the 1->0 edge notifies as Sony does), re-reading to require
+ *      before-1; any mismatch stops with result=failed and the fuse left armed. On success it clears the fuse.
  *
- * Every refusal logs result=refused with why; nothing is written in any case.
+ * Every refusal logs result=refused with why and writes nothing; the write step writes only through set_inh_status.
  *
  * Host seam: tests/native/cine_ei_emu.c defines CINE_EI_EMU and includes this file.
  */
@@ -62,6 +64,37 @@ static int fuse_armed(void)
     return value && !strncmp(value, "armed", 5);
 }
 
+/* Write the module's own fuse file; its text is not read back, only its "armed" prefix (fuse_armed). */
+static int fuse_write(const char *text)
+{
+    const PilotFileApi *file = cine_ei_api->file;
+    return file->write && file->write(file, "fuse", text) == PILOT_STATUS_OK;
+}
+
+/* One live inhibit counter (u32 at CINE_EI_COUNTERS + 4*pv_id); why on a read failure, else 0. */
+static const char *counter_read(uintptr_t base, uint32_t pv_id, uint32_t *out)
+{
+    if (cine_ei_api->memory_read(base + CINE_EI_COUNTERS + 4u * pv_id, out, sizeof *out) != PILOT_STATUS_OK) {
+        snprintf(cine_ei_why, sizeof cine_ei_why, "memory_read failed for the counter at id %u", (unsigned)pv_id);
+        return cine_ei_why;
+    }
+    return 0;
+}
+
+/* Lower (inhibit=0) or raise one counter through Sony's own exclusion_manager::set_inh_status, so its 1->0 edge
+ * notifies the listeners exactly as Sony does. The host simulation defines this instead (tests/native/cine_ei_emu.c). */
+#ifdef CINE_EI_EMU
+void cine_ei_set_inh_status(uintptr_t base, uintptr_t mgr, uint32_t src, uint32_t target, uint32_t inhibit);
+#else
+static void cine_ei_set_inh_status(uintptr_t base, uintptr_t mgr, uint32_t src, uint32_t target, uint32_t inhibit)
+{
+    typedef void (*set_inh_status_fn)(uintptr_t mgr, uint32_t src, uint32_t target, uint32_t inhibit);
+    ((set_inh_status_fn)(base + CINE_EI_SET_INH_STATUS))(mgr, src, target, inhibit);
+}
+#endif
+
+#define CINE_EI_TARGET_COUNT (sizeof cine_ei_targets / sizeof cine_ei_targets[0])
+
 #pragma GCC visibility pop
 
 PilotStatus pilot_module_init(const PilotApi *api)
@@ -100,7 +133,52 @@ PilotStatus pilot_module_init(const PilotApi *api)
                     "(run cine_ei_probe.so and check its log first); nothing written", fingerprint);
         return PILOT_STATUS_OK;
     }
-    cine_ei_say("result=refused: fingerprint %s confirmed, but no param_and_value_id for Log Shooting's Cine EI values "
-                "is pinned yet (the probe's dump settles them); nothing written", fingerprint);
+
+    /* The live exclusion_manager instance set_inh_status needs for its listener notify (its guard words are stock). */
+    uintptr_t mgr = 0;
+    if (cine_ei_api->memory_read(base + CINE_EI_MANAGER, &mgr, sizeof mgr) != PILOT_STATUS_OK || !mgr) {
+        cine_ei_say("result=refused: the exclusion_manager instance is not live at appFw.so %#x; nothing written",
+                    (unsigned)CINE_EI_MANAGER);
+        return PILOT_STATUS_OK;
+    }
+
+    /* Range-check every target counter before touching anything: 1 (so a lower can't underflow) up to the number of
+     * rules that can raise it. The before value is the one the confirmed fingerprint covers (cine_ei_counters). */
+    uint32_t before[CINE_EI_TARGET_COUNT];
+    for (size_t i = 0; i < CINE_EI_TARGET_COUNT; i++) {
+        before[i] = cine_ei_counters[cine_ei_targets[i].pv_id];
+        if (before[i] < 1 || before[i] > CINE_EI_MAX_INHIBIT) {
+            cine_ei_say("result=refused: %s counter (id %u) is %u, not 1..%u; nothing written",
+                        cine_ei_targets[i].name, (unsigned)cine_ei_targets[i].pv_id, (unsigned)before[i],
+                        (unsigned)CINE_EI_MAX_INHIBIT);
+            return PILOT_STATUS_OK;
+        }
+    }
+
+    /* Arm the fuse: a change is starting. If anything below fails it stays armed, so the next boot refuses to retry. */
+    if (!fuse_write("armed\n")) {
+        cine_ei_say("result=failed: can't arm pilot/modules/cine_ei/fuse; nothing written");
+        return PILOT_STATUS_OK;
+    }
+
+    /* Lower each counter by exactly one through set_inh_status(clear), then require it dropped by exactly one. */
+    for (size_t i = 0; i < CINE_EI_TARGET_COUNT; i++) {
+        uint32_t pv = cine_ei_targets[i].pv_id;
+        cine_ei_set_inh_status(base, mgr, pv, pv, 0);   /* src = target; inhibit = 0 clears (counter -= 1) */
+        uint32_t after = 0;
+        why = counter_read(base, pv, &after);
+        if (why || after != before[i] - 1u) {
+            cine_ei_say("result=failed: %s counter (id %u) is %u after the clear, expected %u; stopped, fuse left "
+                        "armed (no further calls)", cine_ei_targets[i].name, (unsigned)pv,
+                        (unsigned)(why ? 0u : after), (unsigned)(before[i] - 1u));
+            return PILOT_STATUS_OK;
+        }
+        cine_ei_say("lowered %s: id %u counter %u -> %u", cine_ei_targets[i].name, (unsigned)pv, (unsigned)before[i],
+                    (unsigned)after);
+    }
+
+    (void)fuse_write("cleared\n");
+    cine_ei_say("result=ok: lowered %u Log Shooting inhibit counters by 1 through set_inh_status; restart and check "
+                "Log Shooting Setting (Flexible ISO / Cine EI Quick / Cine EI)", (unsigned)CINE_EI_TARGET_COUNT);
     return PILOT_STATUS_OK;
 }

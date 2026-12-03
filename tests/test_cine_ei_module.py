@@ -12,7 +12,22 @@ from pathlib import Path
 
 import pytest
 
-from a7m4.cine_ei_module import GUARDS, HEADER, MODULE_DIR, PARAMS, header, layout
+from a7m4.cine_ei_module import (
+    GUARDS,
+    HEADER,
+    MANAGER_ADRP_VA,
+    MANAGER_LDR_VA,
+    MODULE_DIR,
+    PARAMS,
+    REGISTRY_BEGIN,
+    REGISTRY_END,
+    SET_INH_STATUS_VA,
+    header,
+    inhibit_ceiling,
+    layout,
+    manager,
+    targets,
+)
 from a7m4.common import ToolError
 from a7m4.menu_module import _Elf
 
@@ -46,6 +61,38 @@ def test_the_layout_is_decoded_from_set_inh_status_and_init(stock):
     assert all(pid < lay.param_count for pid, _ in PARAMS)
 
 
+def test_the_target_value_nodes_are_derived_from_the_name_and_type_tables(stock):
+    """Log Shooting's values 1..3 own value-node ids 11949/11950/11951 (name table), kind 4 with value 1/2/3."""
+    tgs = targets(stock)
+    assert [(t.pv_id, t.value, t.label) for t in tgs] == [
+        (11949, 1, "Flexible ISO"),
+        (11950, 2, "Cine EI Quick"),
+        (11951, 3, "Cine EI"),
+    ]
+    # Every target is a value node (below the counter array it indexes) and unique.
+    lay = layout(stock)
+    assert all(t.pv_id < lay.counter_count for t in tgs)
+    assert len({t.pv_id for t in tgs}) == 3
+
+
+def test_the_manager_instance_is_decoded_from_run_exclusions_adrp_and_ldr(stock):
+    """The exclusion_manager instance pointer sits at .bss 0x7fc6af8; both load words are guarded."""
+    assert manager(stock) == 0x7FC6AF8
+    guarded = {g.va + 4 * k for g in GUARDS for k in range(g.words)}
+    assert MANAGER_ADRP_VA in guarded and MANAGER_LDR_VA in guarded
+    # set_inh_status's entry (the method the write step calls) is guarded too.
+    assert SET_INH_STATUS_VA in guarded
+
+
+def test_the_inhibit_ceiling_counts_model_difference_records_targeting_log_shooting(stock):
+    """26 registry records target 0x3a3; the header's CINE_EI_MAX_INHIBIT equals that count."""
+    assert inhibit_ceiling(stock) == 26
+    rows = _Elf(stock).read(REGISTRY_BEGIN, REGISTRY_END - REGISTRY_BEGIN)
+    direct = sum(1 for off in range(0, len(rows), 16) if struct.unpack_from("<I", rows, off + 12)[0] == 0x3A3)
+    assert direct == 26
+    assert "#define CINE_EI_MAX_INHIBIT 26u" in header(stock)
+
+
 def test_another_appfw_is_refused(stock):
     with pytest.raises(ToolError) as error:
         layout(stock[:-1] + bytes([stock[-1] ^ 1]))
@@ -53,7 +100,8 @@ def test_another_appfw_is_refused(stock):
 
 
 def test_the_guards_are_read_only_and_not_menu_so_s_or_dci_so_s():
-    """Neither module writes appFw.so; its guards don't overlap a byte menu.so or dci.so writes either."""
+    """Neither module raw-patches appFw.so (cine_ei.so writes only through set_inh_status, never memory_patch/cp_mem);
+    the guards don't overlap a byte menu.so or dci.so writes either."""
     menu = (ROOT / "native/card-loader/modules/menu/menu_module.h").read_text("utf-8")
     dci = (ROOT / "native/card-loader/modules/dci/dci_module.h").read_text("utf-8")
     taken = {int(va, 16) + i for va, n in re.findall(r"\{(0x[0-9a-f]+)u, (\d), \d, \d,", menu) for i in range(int(n))}
@@ -99,10 +147,10 @@ def guards(stock):
 def _run(emu, commands):
     done = subprocess.run([str(emu)], input="\n".join(commands) + "\n", capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
-    out = {"log": [], "writes": [], "patches": [], "diffs": [], "fuse": []}
+    out = {"log": [], "writes": [], "patches": [], "diffs": [], "fuse": [], "calls": []}
     for line in done.stdout.splitlines():
         kind, _, rest = line.partition(" ")
-        key = {"log": "log", "w": "writes", "p": "patches", "d": "diffs", "fuse": "fuse"}.get(kind)
+        key = {"log": "log", "w": "writes", "p": "patches", "d": "diffs", "fuse": "fuse", "s": "calls"}.get(kind)
         if key:
             out[key].append(rest)
     return out
@@ -170,7 +218,8 @@ OFF = 'result=off: pilot/modules/cine_ei/enable does not hold "on"; nothing read
 
 
 def _nothing_changed(out):
-    assert out["writes"] == [] and out["patches"] == [] and out["diffs"] == [] and out["fuse"] == []
+    assert (out["writes"] == [] and out["patches"] == [] and out["diffs"] == [] and out["fuse"] == []
+            and out["calls"] == [])
 
 
 @pytest.mark.parametrize("enable", [None, "off", "On", "on please", "1", "on\\non"])
@@ -209,11 +258,65 @@ def test_emu_cine_ei_refuses_unless_confirmed_holds_the_live_fingerprint(cine_ei
     _nothing_changed(out)
 
 
-def test_emu_cine_ei_confirmed_still_writes_nothing_until_targets_are_pinned(cine_ei, guards):
-    """Route B's write step waits for the ids the probe's dump settles (methods/19-cine-ei-module, "Route B")."""
-    fingerprint, _ = _fingerprint(COUNTERS)
-    out = _run(cine_ei, [*guards, *(f"ctr {k} {v}" for k, v in COUNTERS.items()), "file enable  on \\n",
-                         f"file confirmed {fingerprint}\\n", "init"])
-    assert out["log"] == [f"result=refused: fingerprint {fingerprint} confirmed, but no param_and_value_id for Log "
-                          "Shooting's Cine EI values is pinned yet (the probe's dump settles them); nothing written"]
+# The three Log Shooting value-node counters the write step lowers, and a boot state the probe could have confirmed.
+TARGETS = [(11949, "Flexible ISO"), (11950, "Cine EI Quick"), (11951, "Cine EI")]
+MGR = "0xc0ffee00"   # the emu's non-null exclusion_manager instance pointer
+
+
+def _confirmed_run(cine_ei, guards, counters, *extra):
+    fingerprint, _ = _fingerprint(counters)
+    return _run(cine_ei, [*guards, *(f"ctr {k} {v}" for k, v in counters.items()), "file enable on",
+                          f"file confirmed {fingerprint}", *extra, "init"]), fingerprint
+
+
+def test_emu_cine_ei_in_range_lowers_each_counter_through_set_inh_status(cine_ei, guards):
+    """Confirmed + every target counter in range: arm, one set_inh_status(clear) each, then clear the fuse."""
+    counters = {11949: 1, 11950: 1, 11951: 2, 28750: 7}
+    out, _ = _confirmed_run(cine_ei, guards, counters)
+    assert out["fuse"] == ["armed", "cleared"]
+    assert out["calls"] == [f"mgr={MGR} src={pv} target={pv} inhibit=0 -> {counters[pv] - 1}" for pv, _ in TARGETS]
+    assert [line for line in out["log"] if line.startswith("lowered")] == [
+        f"lowered {name}: id {pv} counter {counters[pv]} -> {counters[pv] - 1}" for pv, name in TARGETS]
+    assert out["log"][-1] == ("result=ok: lowered 3 Log Shooting inhibit counters by 1 through set_inh_status; restart "
+                              "and check Log Shooting Setting (Flexible ISO / Cine EI Quick / Cine EI)")
+    # Exactly the three counters moved, each down by one; no raw patch.
+    assert {d.split()[0] for d in out["diffs"]} == {f"{0x7F90128 + 4 * pv:#x}" for pv, _ in TARGETS}
+    assert out["patches"] == []
+
+
+def test_emu_cine_ei_never_lowers_a_counter_below_zero(cine_ei, guards):
+    """Each target at exactly 1 reaches 0 and the clear never underflows (the emu aborts if it would)."""
+    counters = {11949: 1, 11950: 1, 11951: 1}
+    out, _ = _confirmed_run(cine_ei, guards, counters)
+    assert out["calls"] == [f"mgr={MGR} src={pv} target={pv} inhibit=0 -> 0" for pv, _ in TARGETS]
+    assert out["log"][-1].startswith("result=ok")
+    assert out["fuse"] == ["armed", "cleared"]
+
+
+@pytest.mark.parametrize("bad", [0, 27, 99])
+def test_emu_cine_ei_an_out_of_range_counter_is_refused_before_arming(cine_ei, guards, bad):
+    """A target counter outside 1..CINE_EI_MAX_INHIBIT (26) is refused with no fuse, no call, nothing changed."""
+    counters = {11949: 1, 11950: 1, 11951: bad}
+    out, _ = _confirmed_run(cine_ei, guards, counters)
+    assert out["log"] == [f"result=refused: Cine EI counter (id 11951) is {bad}, not 1..26; nothing written"]
     _nothing_changed(out)
+
+
+def test_emu_cine_ei_without_the_manager_instance_is_refused(cine_ei, guards):
+    """No live exclusion_manager (CINE_EI_MANAGER is null) means nothing is called or written."""
+    counters = {11949: 1, 11950: 1, 11951: 2}
+    out, _ = _confirmed_run(cine_ei, guards, counters, "nomgr")
+    assert out["log"] == ["result=refused: the exclusion_manager instance is not live at appFw.so 0x7fc6af8; "
+                          "nothing written"]
+    _nothing_changed(out)
+
+
+def test_emu_cine_ei_a_clear_that_does_not_take_stops_with_the_fuse_armed(cine_ei, guards):
+    """If a counter is not before-1 after the clear, it stops with result=failed and leaves the fuse armed."""
+    counters = {11949: 1, 11950: 1, 11951: 2}
+    out, _ = _confirmed_run(cine_ei, guards, counters, "misclear")
+    assert out["fuse"] == ["armed"]                       # armed, never cleared
+    assert out["calls"] == [f"mgr={MGR} src=11949 target=11949 inhibit=0 -> 0"]   # stopped after the first
+    assert out["log"][-1] == ("result=failed: Flexible ISO counter (id 11949) is 1 after the clear, expected 0; "
+                              "stopped, fuse left armed (no further calls)")
+    assert out["diffs"] == []                             # misclear left the counter unchanged
