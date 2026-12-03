@@ -41,6 +41,8 @@ enum { FD_SYNC = 10, FD_MEM = 11, FD_MAPS = 12, FD_SELF = 13 };
 #define MPR_BASE 0x7f00000000ull
 static uint8_t *cp, *avcam, *mpr, *dmabuf;
 static uint64_t corrupt_at;   /* 0: none */
+static uint64_t lose_at;      /* 0: none; once the fixed commit byte (0x37) lands there, every DMA over it fails */
+static int lost;
 static uint32_t avcam_bytes, mpr_bytes;
 static char maps_text[128];
 static unsigned maps_at;
@@ -113,6 +115,7 @@ static int fake_dma(int direction, uint64_t src, uint64_t dst, uint32_t n)
         printf("FAIL dma out of range: dir %d cp %#llx n %u\n", direction, (unsigned long long)cp_at, n);
         exit(1);
     }
+    if (lost && lose_at >= cp_at && lose_at < cp_at + n) return -1;
     if (direction == 0) {
         memcpy(dmabuf + (phys - PHYS), cp + cp_at, n);
     } else {
@@ -122,6 +125,7 @@ static int fake_dma(int direction, uint64_t src, uint64_t dst, uint32_t n)
             cp[corrupt_at] ^= 0xff;
             corrupt_at = 0;
         }
+        if (lose_at && lose_at >= cp_at && lose_at < cp_at + n && cp[lose_at] == 0x37) lost = 1;
     }
     return 0;
 }
@@ -285,6 +289,8 @@ int main(void)
             snprintf(ddx_text, sizeof ddx_text, "%s", arg);
         } else if (!strcmp(word, "corrupt")) {
             corrupt_at = strtoull(arg, 0, 16);
+        } else if (!strcmp(word, "lose")) {
+            lose_at = strtoull(arg, 0, 16);
         } else if (!strcmp(word, "heal")) {
             heal_call = (unsigned)strtoul(arg, 0, 10);
         } else if (!strcmp(word, "dial")) {

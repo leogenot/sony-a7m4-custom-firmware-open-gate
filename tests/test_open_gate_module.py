@@ -418,6 +418,18 @@ def test_emu_ddx_fix_a_guard_or_site_mismatch_writes_nothing_for_the_fix(emu, mo
     assert out["writes"] == writes and out["diffs"] == diffs
 
 
+def test_emu_ddx_fix_keeps_the_cave_when_the_commit_word_cannot_go_back(emu, module, stock):
+    """The commit word lands, then every DMA over its line fails: its read-back and its put-back. It may still branch to
+    the cave, so the cave must keep its fixed words (zeroing it would leave b.w 0xb10f40 pointing at zeros)."""
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", "ddx on", "lose 0x7d9ea4"])
+    writes, diffs, fix, fixed = _ddx(module, Mode.UHD_32, Family.NTSC, out["records"])
+    assert out["log"][-2] == ("ddx_fix=failed at 0x7d9ea4: a write failed and putting back failed too; cold boot "
+                              "needed")
+    assert out["log"][-1] == "result=ok mode=4k tries=1"
+    assert out["writes"] == writes + fix                                   # nothing written after the lost commit
+    assert out["diffs"] == {**diffs, **fixed}                              # cave and commit word both still fixed
+
+
 def test_emu_ddx_fix_a_failing_commit_write_puts_back_the_commit_word_then_the_cave(emu, module, stock):
     out = _simulate(emu, module, stock, Family.NTSC, ["mode 5.7k", "ddx on", "corrupt 0x7d9ea4"])
     writes, diffs, fix, _ = _ddx(module, Mode.K57_32, Family.NTSC, out["records"])
