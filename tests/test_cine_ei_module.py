@@ -121,12 +121,12 @@ EMU_SRC = ROOT / "tests/native/cine_ei_emu.c"
 LOG_SHOOTING = 0x3A3
 
 
-def _build(tmp_path_factory, source):
+def _build(tmp_path_factory, source, *defines):
     if not CC:
         pytest.skip("no C compiler")
     out = tmp_path_factory.mktemp("cine_ei_emu") / "emu"
     done = subprocess.run([CC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                           "-fno-sanitize-recover=all", f'-DCINE_EI_SRC="{source}"', "-I",
+                           "-fno-sanitize-recover=all", f'-DCINE_EI_SRC="{source}"', *defines, "-I",
                            str(ROOT / "native/card-loader"), "-I", str(MODULE_DIR), str(EMU_SRC), "-o", str(out)],
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
@@ -214,6 +214,12 @@ def cine_ei(tmp_path_factory):
     return _build(tmp_path_factory, "cine_ei.c")
 
 
+@pytest.fixture(scope="module")
+def cine_ei_write(tmp_path_factory):
+    """cine_ei.c with its write step on (CINE_EI_WRITE_STEP=1); the shipped build has it off."""
+    return _build(tmp_path_factory, "cine_ei.c", "-DCINE_EI_WRITE_STEP=1")
+
+
 OFF = 'result=off: pilot/modules/cine_ei/enable does not hold "on"; nothing read or written'
 
 
@@ -269,10 +275,20 @@ def _confirmed_run(cine_ei, guards, counters, *extra):
                           f"file confirmed {fingerprint}", *extra, "init"]), fingerprint
 
 
-def test_emu_cine_ei_in_range_lowers_each_counter_through_set_inh_status(cine_ei, guards):
+def test_emu_cine_ei_this_build_refuses_the_write_step_even_when_confirmed(cine_ei, guards):
+    """The shipped build: enabled, confirmed, manager live and every counter in range, yet it refuses before arming
+    the fuse, so nothing is called or written until the exclusion lock is settled."""
+    counters = {11949: 1, 11950: 1, 11951: 2}
+    out, _ = _confirmed_run(cine_ei, guards, counters)
+    assert out["log"] == ["result=refused: write step disabled until the camera run settles the exclusion lock; "
+                          "nothing written"]
+    _nothing_changed(out)
+
+
+def test_emu_cine_ei_in_range_lowers_each_counter_through_set_inh_status(cine_ei_write, guards):
     """Confirmed + every target counter in range: arm, one set_inh_status(clear) each, then clear the fuse."""
     counters = {11949: 1, 11950: 1, 11951: 2, 28750: 7}
-    out, _ = _confirmed_run(cine_ei, guards, counters)
+    out, _ = _confirmed_run(cine_ei_write, guards, counters)
     assert out["fuse"] == ["armed", "cleared"]
     assert out["calls"] == [f"mgr={MGR} src={pv} target={pv} inhibit=0 -> {counters[pv] - 1}" for pv, _ in TARGETS]
     assert [line for line in out["log"] if line.startswith("lowered")] == [
@@ -284,10 +300,10 @@ def test_emu_cine_ei_in_range_lowers_each_counter_through_set_inh_status(cine_ei
     assert out["patches"] == []
 
 
-def test_emu_cine_ei_never_lowers_a_counter_below_zero(cine_ei, guards):
+def test_emu_cine_ei_never_lowers_a_counter_below_zero(cine_ei_write, guards):
     """Each target at exactly 1 reaches 0 and the clear never underflows (the emu aborts if it would)."""
     counters = {11949: 1, 11950: 1, 11951: 1}
-    out, _ = _confirmed_run(cine_ei, guards, counters)
+    out, _ = _confirmed_run(cine_ei_write, guards, counters)
     assert out["calls"] == [f"mgr={MGR} src={pv} target={pv} inhibit=0 -> 0" for pv, _ in TARGETS]
     assert out["log"][-1].startswith("result=ok")
     assert out["fuse"] == ["armed", "cleared"]
@@ -311,10 +327,10 @@ def test_emu_cine_ei_without_the_manager_instance_is_refused(cine_ei, guards):
     _nothing_changed(out)
 
 
-def test_emu_cine_ei_a_clear_that_does_not_take_stops_with_the_fuse_armed(cine_ei, guards):
+def test_emu_cine_ei_a_clear_that_does_not_take_stops_with_the_fuse_armed(cine_ei_write, guards):
     """If a counter is not before-1 after the clear, it stops with result=failed and leaves the fuse armed."""
     counters = {11949: 1, 11950: 1, 11951: 2}
-    out, _ = _confirmed_run(cine_ei, guards, counters, "misclear")
+    out, _ = _confirmed_run(cine_ei_write, guards, counters, "misclear")
     assert out["fuse"] == ["armed"]                       # armed, never cleared
     assert out["calls"] == [f"mgr={MGR} src=11949 target=11949 inhibit=0 -> 0"]   # stopped after the first
     assert out["log"][-1] == ("result=failed: Flexible ISO counter (id 11949) is 1 after the clear, expected 0; "
@@ -322,11 +338,11 @@ def test_emu_cine_ei_a_clear_that_does_not_take_stops_with_the_fuse_armed(cine_e
     assert out["diffs"] == []                             # misclear left the counter unchanged
 
 
-def test_emu_cine_ei_rereads_each_counter_right_before_its_clear(cine_ei, guards):
+def test_emu_cine_ei_rereads_each_counter_right_before_its_clear(cine_ei_write, guards):
     """If the live counter moved after the range check (here the first clear also drops Cine EI Quick to 0), it stops
     before calling set_inh_status on it: no underflow (the emu aborts on one), result=failed, the fuse left armed."""
     counters = {11949: 1, 11950: 1, 11951: 2}
-    out, _ = _confirmed_run(cine_ei, guards, counters, "cascade 11949 11950")
+    out, _ = _confirmed_run(cine_ei_write, guards, counters, "cascade 11949 11950")
     assert out["calls"] == [f"mgr={MGR} src=11949 target=11949 inhibit=0 -> 0"]   # never called on 11950 or 11951
     assert out["fuse"] == ["armed"]
     assert out["log"][-1] == ("result=failed: Cine EI Quick counter (id 11950) is 0 before the clear, expected 1; "

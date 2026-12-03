@@ -20,6 +20,9 @@
  *
  * Every refusal logs result=refused with why and writes nothing; the write step writes only through set_inh_status.
  *
+ * This build ships with the write step off (CINE_EI_WRITE_STEP 0): after step 5's read-only checks it logs
+ * result=refused "write step disabled until the camera run settles the exclusion lock" and writes nothing.
+ *
  * Host seam: tests/native/cine_ei_emu.c defines CINE_EI_EMU and includes this file.
  */
 #define _GNU_SOURCE
@@ -111,6 +114,13 @@ static void cine_ei_set_inh_status(uintptr_t base, uintptr_t mgr, uint32_t src, 
 
 #define CINE_EI_TARGET_COUNT (sizeof cine_ei_targets / sizeof cine_ei_targets[0])
 
+/* Off in this build: Sony's own path into the exclusion code holds an app-wide lock around its set_inh_status calls,
+ * and how to take that lock from here is not settled yet, so the write step refuses before it arms the fuse (the
+ * read-only checks above it still run and log). The host simulation builds it with 1 to keep the path tested. */
+#ifndef CINE_EI_WRITE_STEP
+#define CINE_EI_WRITE_STEP 0
+#endif
+
 #pragma GCC visibility pop
 
 PilotStatus pilot_module_init(const PilotApi *api)
@@ -169,6 +179,12 @@ PilotStatus pilot_module_init(const PilotApi *api)
                         (unsigned)CINE_EI_MAX_INHIBIT);
             return PILOT_STATUS_OK;
         }
+    }
+
+    if (!CINE_EI_WRITE_STEP) {
+        cine_ei_say("result=refused: write step disabled until the camera run settles the exclusion lock; nothing "
+                    "written");
+        return PILOT_STATUS_OK;
     }
 
     /* Arm the fuse: a change is starting. If anything below fails it stays armed, so the next boot refuses to retry. */

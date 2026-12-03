@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags; M5 adds cine_ei_probe.so, a read-only log of the exclusion manager's live Log Shooting state, then cine_ei.so, opt-in: once enabled and the probe's fingerprint is confirmed, it lowers Log Shooting's values 1-3 (Flexible ISO, Cine EI Quick, Cine EI) inhibit counters by one each through Sony's own set_inh_status).",
+ "what": "Stock 6.02 card loader (plans/card-loader.md, M1): the official 6.02 base, v0.1.3's unlocked updater, the appFw.so start-up island site, and the pinned sources and build outputs for the island, the resident loader and the card modules (M2 adds open_gate.so, built from beta's native/open-gate/og_mem.c and og_reconcile.c, pinned here too; M3 adds menu.so, the Open Gate row in MENU > Display Option; M4 adds dci.so, Sony's XAVC S-I DCI 4K row and its Rec Frame Rate shown by their A7 IV flags; M5 adds cine_ei_probe.so, a read-only log of the exclusion manager's live Log Shooting state, then cine_ei.so, opt-in, whose write step lowers Log Shooting's values 1-3 (Flexible ISO, Cine EI Quick, Cine EI) inhibit counters by one each through Sony's own set_inh_status once enabled and the probe's fingerprint is confirmed; this build refuses that step until the exclusion lock is settled).",
  "compiler": {
   "name": "Zig 0.15.2 aarch64-macos (ziglang.org official build; same pin as native/open-gate/layout.json)",
   "tarball": "zig-aarch64-macos-0.15.2.tar.xz",
@@ -80,7 +80,7 @@
   "modules/cine_ei/cine_ei_live.h": "7ebe6354df7572c4d120295557b905a65fac0b4e1647d960522a1f517506bdbe",
   "modules/cine_ei/cine_ei_module.h": "7ac2befed47d941d9629692e93327b3f6a48ba461b5aea733d225b97af22aeeb",
   "modules/cine_ei/cine_ei_probe.c": "3dd8689a8015bd8b8033220e0cd94cfa636d9667c3fb2ff475068746e0462354",
-  "modules/cine_ei/cine_ei.c": "4b02af7015a50bbf0c75650bf7845cb366df82e66980df6630f7acbb506a5180"
+  "modules/cine_ei/cine_ei.c": "1e7688d593558473d25dfe0eab83b4bd88fb2eccedc64252b4a4b7c80a1ad63a"
  },
  "island": {
   "bytes": 38,
@@ -152,8 +152,8 @@
     "modules/cine_ei/cine_ei_live.h",
     "modules/cine_ei/cine_ei_module.h"
    ],
-   "bytes": 8912,
-   "sha256": "49d609b0122f3917f3dbcd43fb4376a3fff967d8f9bfc25076296951a7773bf1"
+   "bytes": 7696,
+   "sha256": "5d4d9dab880734df046c4e519d9d37b9a43febc43f87f728a7ddfeb2c00eb7ed"
   }
  }
 }

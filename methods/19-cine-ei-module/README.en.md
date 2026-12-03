@@ -170,6 +170,14 @@ only trusts the slot on a build whose code still computes it.
    on any mismatch stops with `result=failed` and the fuse left armed. On success it clears the fuse. It never
    `memory_patch`es: the only write is through `set_inh_status`.
 
+**The write step is off in this build.** Sony's own path into the exclusion code (`0x252fb04`) first takes an
+app-wide lock (`0x2ee71e8`, released through `0x2ee6ec4`) before it reaches the exclusion manager, so a
+`set_inh_status` call from the loader without that lock could race Sony's own exclusion updates. How a module takes
+that lock is not settled yet (a Decision in `plans/card-loader.decisions.tsv`), so `cine_ei.so` (`CINE_EI_WRITE_STEP`
+0) runs the read-only checks of steps 1–5 and then logs `result=refused: write step disabled until the camera run
+settles the exclusion lock; nothing written`: no fuse, no call into Sony's code. The write path stays built and tested
+on the host (`-DCINE_EI_WRITE_STEP=1` in `tests/test_cine_ei_module.py`); the probe is unchanged.
+
 **On the camera (in this order):**
 
 1. Card with the loader and both modules; leave `cine_ei/enable` absent. Boot, wait for the loader, power off.
