@@ -79,7 +79,7 @@
   "modules/dci/dci.c": "e7e9884341fbd2b437b6e762069f2b9e8d64fd1b0112415f5b8020315b9129d5",
   "modules/cine_ei/cine_ei_live.h": "7ebe6354df7572c4d120295557b905a65fac0b4e1647d960522a1f517506bdbe",
   "modules/cine_ei/cine_ei_module.h": "7ac2befed47d941d9629692e93327b3f6a48ba461b5aea733d225b97af22aeeb",
-  "modules/cine_ei/cine_ei_probe.c": "3dd8689a8015bd8b8033220e0cd94cfa636d9667c3fb2ff475068746e0462354",
+  "modules/cine_ei/cine_ei_probe.c": "28ca2d160dec725bd9a05fea86a75d216ee12d5b3f4a2db01b24365e65185a17",
   "modules/cine_ei/cine_ei.c": "ccd6aa0c13405646376aa0b32d92a2659377ef8bda65405d5d095449deb2e10b"
  },
  "island": {
@@ -143,8 +143,8 @@
     "modules/cine_ei/cine_ei_live.h",
     "modules/cine_ei/cine_ei_module.h"
    ],
-   "bytes": 6824,
-   "sha256": "59ad4174de3ed5834066ce13c2e293d818374403b8eb8b07725ab350094b0c59"
+   "bytes": 6856,
+   "sha256": "2b7e289e646ae10f37ec168686f6ad0c2ec026457f3f29cb091d870c7365c709"
   },
   "cine_ei.so": {
    "source": "modules/cine_ei/cine_ei.c",
