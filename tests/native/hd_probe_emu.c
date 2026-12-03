@@ -13,12 +13,14 @@
  *   at <poll> <va> <hex>      from poll <poll> on (1 = the first), CP memory at <va> holds these bytes
  *   fail <va>                 a DMA whose lines hold <va> fails
  *   nosencore                 libsencore's functions are not loaded
+ *   sencore <try>             libsencore's functions are loaded from the probe's try <try> on (1 = the first)
  *   init                      pilot_module_init, then wait for the "result=" line
  *
  * Report: "log <line>", "w <name> <length> <fnv1a64>" per write_bytes, "W <what> <addr>" per write to the camera
  * (a DMA to the CP, a cp_mem write or patch, a memory_patch: the probe must make none), "r cp_mem <va>" per cp_mem
  * read, "dma <cp-line> <bytes>" per DMA from the CP, then after the run "d <va> <byte>" per CP byte that differs from
- * before init (setup changes from "at" excluded), "free <n>" (buffers freed) and "end".
+ * before init (setup changes from "at" excluded), "free <freed> opens <opened>" (DMA buffers freed, /dev/mem opens)
+ * and "end".
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -53,6 +55,7 @@ static void og_munmap(void *at, unsigned long len) { (void)at; (void)len; }
 #define HD_PROBE_EMU
 #define HD_PROBE_POLL_MS 2u
 #define HD_PROBE_WINDOW_MS 200u
+#define HD_PROBE_READY_MS 20u
 #include "hd_probe.c"
 
 #define CP_BYTES 0x2000000u
@@ -62,7 +65,7 @@ static struct change { unsigned poll; uint32_t va, n; uint8_t bytes[512]; } chan
 static unsigned change_count, polls, frees;
 static uint64_t last_line = ~0ull;
 static uint32_t fail_va = 0xffffffffu;
-static int no_sencore;
+static unsigned sencore_from = 1, sencore_tries;
 static volatile int finished;
 
 static void *og_mmap(unsigned long len, long fd, uint64_t offset)
@@ -102,7 +105,8 @@ static int fake_dma(int direction, uint64_t src, uint64_t dst, uint32_t n)
 
 void *hd_probe_sencore(const char *name)
 {
-    if (no_sencore) return 0;
+    if (!strcmp(name, OG_SYM_DMM_ALLOC)) sencore_tries++;   /* cp_open looks dmm_alloc up first */
+    if (!sencore_from || sencore_tries < sencore_from) return 0;
     if (!strcmp(name, OG_SYM_DMM_ALLOC)) return (void *)fake_alloc;
     if (!strcmp(name, OG_SYM_DMM_FREE)) return (void *)fake_free;
     if (!strcmp(name, OG_SYM_DMA)) return (void *)fake_dma;
@@ -194,7 +198,9 @@ int main(void)
         } else if (sscanf(line, "fail %x", &va) == 1) {
             fail_va = va;
         } else if (!strncmp(line, "nosencore", 9)) {
-            no_sencore = 1;
+            sencore_from = 0;
+        } else if (sscanf(line, "sencore %u", &poll) == 1) {
+            sencore_from = poll;
         } else if (!strncmp(line, "init", 4)) {
             memcpy(before, cpram, CP_BYTES);
             for (unsigned i = 0; i < change_count; i++)   /* "at" changes are the camera's, not the probe's */

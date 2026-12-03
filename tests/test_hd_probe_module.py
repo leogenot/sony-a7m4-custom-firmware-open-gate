@@ -135,9 +135,13 @@ def _run(emu, commands):
 
 
 def _read_only(out):
-    """No DMA to the CP, cp_mem write or patch, or memory_patch; no CP byte changed; the one DMA buffer freed."""
+    """No DMA to the CP, cp_mem write or patch, or memory_patch; no CP byte changed; every DMA buffer opened freed."""
     assert out["writes"] == [] and out["changed"] == []
-    assert out["free"] == ["1 opens 1"]
+    freed, _, opened = out["free"][0].partition(" opens ")
+    assert int(freed) == int(opened) >= 1
+
+
+GUARD_LINES = {0x128000, 0x41DF00, 0x430780}   # the 64-byte lines holding the three guards
 
 
 def _u16s(*values):
@@ -167,8 +171,8 @@ def test_emu_probe_logs_each_state_change_and_writes_nothing(emu, guard_lines):
     out = _run(emu, [*guard_lines, *_state(WINDOW_4K, SOURCE_4K), f"at 3 11d1194 {WINDOW_BIN}",
                      f"at 3 11d11ac {SOURCE_BIN}", "init"])
     log = out["log"]
-    assert log[0] == "guards ok: the coprocessor code holds stock 6.02's bytes"
-    assert log[1].startswith("watching every 2 ms for 200 ms")
+    assert log[0].startswith("watching every 2 ms for 200 ms once libsencore and stock coprocessor code are ready")
+    assert log[1] == "guards ok: the coprocessor code holds stock 6.02's bytes (try 1)"
     assert log[2] == ("state 0: drive_mode=0x8c0 source=7008x3942 readout=7008x3942 crop_start=0,0 crop=7008x3942 "
                       "front_end=7008x3942")
     assert log[3] == "state 0: scaler in=7008x3942 start=0,0 size=7008x3941 fractions=000,000,000,000"
@@ -185,7 +189,7 @@ def test_emu_probe_reads_cp_ram_by_dma_not_through_pilots_unsupported_cp_mem(emu
     guards and the state through libsencore's DMA, in whole 64-byte lines, and gets to its states."""
     out = _run(emu, [*guard_lines, *_state(WINDOW_4K, SOURCE_4K), "init"])
     assert out["cp_mem"] == []
-    assert out["log"][0] == "guards ok: the coprocessor code holds stock 6.02's bytes"
+    assert out["log"][1] == "guards ok: the coprocessor code holds stock 6.02's bytes (try 1)"
     assert out["log"][-1].startswith("result=ok: read only; 1 states over ")
     lines = [tuple(int(x, 0) for x in d.split()) for d in out["dma"]]
     assert lines[:3] == [(0x128000, 64), (0x41DF00, 128), (0x430780, 64)]          # the guards
@@ -201,18 +205,34 @@ def test_emu_probe_reads_no_state_when_a_guard_byte_is_not_stock(emu, guard_line
     tampered = [*guard_lines[:guard], f"cp {va} {data.hex()}", *guard_lines[guard + 1:]]
     out = _run(emu, [*tampered, *_state(WINDOW_4K, SOURCE_4K), "init"])
     last = int(va, 16) + len(data) - 1
-    assert out["log"] == [out["log"][0]] and out["log"][0].startswith(f"result=refused: CP {last:#x} holds ")
-    assert out["log"][0].endswith("; no working state read")
+    log = out["log"]
+    assert len(log) == 3 and log[1].startswith(f"waiting: CP {last:#x} holds ") and log[1].endswith(" (try 1)")
+    assert re.fullmatch(rf"result=refused after \d+ tries over 20 ms: CP {last:#x} holds .*; no working state read",
+                        log[2])
+    assert {int(d.split()[0], 0) for d in out["dma"]} <= GUARD_LINES          # retried the guards, read no state
     assert out["files"] == []
     _read_only(out)
 
 
 def test_emu_probe_without_libsencore_reads_nothing(emu, guard_lines):
     out = _run(emu, [*guard_lines, "nosencore", "init"])
-    assert out["log"] == ["result=refused: libsencore's dmm_alloc, dmm_free or sen_dma_transfer is not loaded; "
-                          "nothing read"]
+    why = "libsencore's dmm_alloc, dmm_free or sen_dma_transfer is not loaded"
+    assert out["log"][1:] == [f"waiting: {why} (try 1)", out["log"][2]]
+    assert re.fullmatch(rf"result=refused after \d+ tries over 20 ms: {why}; nothing read", out["log"][2])
     assert out["files"] == [] and out["dma"] == [] and out["writes"] == [] and out["changed"] == []
     assert out["free"] == ["0 opens 0"]
+
+
+def test_emu_probe_waits_for_libsencore_loaded_after_start_up(emu, guard_lines):
+    """At start-up libsencore (and the coprocessor) may not be ready yet; the probe retries, as open_gate.c does,
+    instead of refusing at once and wasting the camera run."""
+    out = _run(emu, [*guard_lines, *_state(WINDOW_4K, SOURCE_4K), "sencore 3", "init"])
+    log = out["log"]
+    assert log[1:3] == ["waiting: libsencore's dmm_alloc, dmm_free or sen_dma_transfer is not loaded (try 1)",
+                        "guards ok: the coprocessor code holds stock 6.02's bytes (try 3)"]
+    assert log[3].startswith("state 0: drive_mode=0x8c0 ")
+    assert log[-1].startswith("result=ok: read only; 1 states over ")
+    _read_only(out)
 
 
 def test_emu_probe_stops_on_a_failed_read(emu, guard_lines):

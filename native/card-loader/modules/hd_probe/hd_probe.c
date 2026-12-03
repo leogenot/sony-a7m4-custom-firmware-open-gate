@@ -8,10 +8,11 @@
  * settles M6's deciding unknown on the camera: which sensor readout each XAVC S HD frame rate runs on (route A, the
  * 4K drive modes 0x8c0/0x880, or route B, the 3x-binned modes; methods/20-open-gate-hd-module).
  *
- *   - init opens the DMA reader (libsencore loaded, a DMA buffer inside its physical window, /dev/mem mapped), then
- *     checks that the coprocessor code in hd_probe_module.h's guards holds stock 6.02's bytes. Either failing reads
- *     no working state and logs result=refused.
- *   - It then starts one detached thread that, every HD_PROBE_POLL_MS for HD_PROBE_WINDOW_MS, reads the working
+ *   - init starts one detached thread and returns. The thread opens the DMA reader (libsencore loaded, a DMA buffer
+ *     inside its physical window, /dev/mem mapped) and checks that the coprocessor code in hd_probe_module.h's guards
+ *     holds stock 6.02's bytes, retrying every HD_PROBE_POLL_MS for up to HD_PROBE_READY_MS, as open_gate.c retries
+ *     while the coprocessor is not ready at start-up. Still failing then: result=refused, no working state read.
+ *   - Then, every HD_PROBE_POLL_MS for HD_PROBE_WINDOW_MS, it reads the working
  *     state the kit's read-only levels 8 and 15 report (hd_probe_module.h's reads) and, when any byte changed since
  *     the last poll, logs it decoded ("state <n>: drive_mode=..., readout=WxH, ...") and writes the raw bytes to
  *     state<n>.bin. So setting 24p, 25p, 30p, 50p, 60p in turn on the movie screen leaves one block per change. The
@@ -45,6 +46,9 @@
 #endif
 #ifndef HD_PROBE_WINDOW_MS
 #define HD_PROBE_WINDOW_MS 900000u   /* 15 minutes: time to step through every HD frame rate */
+#endif
+#ifndef HD_PROBE_READY_MS
+#define HD_PROBE_READY_MS 120000u    /* 2 minutes for libsencore and the coprocessor, open_gate.c's OGM_WINDOW_MS */
 #endif
 #define HD_PROBE_MAX_STATES 64u
 
@@ -213,6 +217,41 @@ static uint64_t now_ms(void)
     return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
 }
 
+static void pause_ms(unsigned ms)
+{
+    struct timespec pause = {ms / 1000u, (long)(ms % 1000u) * 1000000l};
+    while (nanosleep(&pause, &pause)) {
+    }
+}
+
+/* The DMA reader open and every guard stock, retried until HD_PROBE_READY_MS: 1 when both hold, else 0 after the
+ * result= line. Each try that fails frees what it opened. */
+static int ready(void)
+{
+    char last[sizeof hd_why] = "";
+    uint64_t start = now_ms();
+    for (unsigned tries = 1;; tries++) {
+        const char *why = cp_open();
+        int opened = !why;
+        if (opened) why = guards_stock();
+        if (!why) {
+            say("guards ok: the coprocessor code holds stock 6.02's bytes (try %u)", tries);
+            return 1;
+        }
+        cp_close();
+        if (strcmp(why, last)) {
+            say("waiting: %s (try %u)", why, tries);
+            snprintf(last, sizeof last, "%s", why);
+        }
+        if (now_ms() - start >= HD_PROBE_READY_MS) {
+            say("result=refused after %u tries over %u ms: %s; %s", tries, HD_PROBE_READY_MS, why,
+                opened ? "no working state read" : "nothing read");
+            return 0;
+        }
+        pause_ms(HD_PROBE_POLL_MS);
+    }
+}
+
 static void poll_states(void)
 {
     static uint8_t last[STATE_BYTES], now[STATE_BYTES];
@@ -242,15 +281,14 @@ static void poll_states(void)
                 HD_PROBE_WINDOW_MS);
             return;
         }
-        struct timespec pause = {HD_PROBE_POLL_MS / 1000u, (long)(HD_PROBE_POLL_MS % 1000u) * 1000000l};
-        while (nanosleep(&pause, &pause)) {
-        }
+        pause_ms(HD_PROBE_POLL_MS);
     }
 }
 
 static void *watch(void *arg)
 {
     (void)arg;
+    if (!ready()) return 0;
     poll_states();
     cp_close();
     return 0;
@@ -266,29 +304,13 @@ PilotStatus pilot_module_init(const PilotApi *api)
         say("result=refused: the loader has no file API; nothing read");
         return PILOT_STATUS_OK;
     }
-    const char *why = cp_open();
-    if (why) {
-        cp_close();
-        say("result=refused: %s; nothing read", why);
-        return PILOT_STATUS_OK;
-    }
-    if ((why = guards_stock())) {
-        cp_close();
-        say("result=refused: %s; no working state read", why);
-        return PILOT_STATUS_OK;
-    }
-    say("guards ok: the coprocessor code holds stock 6.02's bytes");
+    say("watching every %u ms for %u ms once libsencore and stock coprocessor code are ready (up to %u ms): set each "
+        "HD frame rate on the movie screen in turn", HD_PROBE_POLL_MS, HD_PROBE_WINDOW_MS, HD_PROBE_READY_MS);
     pthread_attr_t attr;
     pthread_t thread;
     int started = pthread_attr_init(&attr) == 0 && pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) == 0 &&
                   pthread_create(&thread, &attr, watch, 0) == 0;
     (void)pthread_attr_destroy(&attr);
-    if (!started) {
-        cp_close();
-        say("result=failed: no watch thread");
-        return PILOT_STATUS_OK;
-    }
-    say("watching every %u ms for %u ms: set each HD frame rate on the movie screen in turn", HD_PROBE_POLL_MS,
-        HD_PROBE_WINDOW_MS);
+    if (!started) say("result=failed: no watch thread; nothing read");
     return PILOT_STATUS_OK;
 }
