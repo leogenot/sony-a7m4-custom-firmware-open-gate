@@ -366,3 +366,82 @@ def test_emu_dial_back_on_stills_applies_on_a_later_try(emu, module, stock):
     writes, diffs = _expected(module, Mode.UHD_32, Family.PAL, out["records"])
     assert out["log"][-1] == "result=ok mode=4k tries=3"
     assert out["writes"] == writes and out["diffs"] == diffs and out["calls"] == 3
+
+
+# --- ddx_fix: the opt-in dead/hot-pixel fix, after open gate's own sites and inside the module fuse ------------------
+
+def _ddx(module, mode, family, records):
+    """Open gate's writes and diffs, then the fix's: each cave word, then the commit word, as one 64-byte DMA line."""
+    writes, diffs = _expected(module, mode, family, records)
+    sites, _ = ddx_fix(DESIGNS)
+    fix = [("cp", r.addr & ~63, 64) for r in sites]
+    return writes, diffs, fix, {("cp", r.addr + i): n for r in sites for i, (o, n) in enumerate(zip(r.old, r.new))
+                                if o != n}
+
+
+@pytest.mark.parametrize("text", [None, "off", "", "On", "on on", "yes"])
+def test_emu_ddx_fix_absent_or_not_on_writes_only_open_gate(emu, module, stock, text):
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k"] + ([] if text is None else [f"ddx {text}"]))
+    writes, diffs = _expected(module, Mode.UHD_32, Family.NTSC, out["records"])
+    assert out["log"][-1] == "result=ok mode=4k tries=1"
+    assert out["writes"] == writes and out["diffs"] == diffs
+    ddx = [line for line in out["log"] if line.startswith("ddx_fix=")]
+    assert ddx == ([] if text is None else ['ddx_fix=off: ddx_fix does not hold "on"; the fix is not applied'])
+
+
+@pytest.mark.parametrize("mode,text,family", [(Mode.UHD_32, "4k", Family.NTSC), (Mode.K57_32, "5.7k", Family.PAL)])
+def test_emu_ddx_fix_on_writes_the_cave_then_the_commit_word_after_open_gate_inside_the_fuse(emu, module, stock, mode,
+                                                                                            text, family):
+    out = _simulate(emu, module, stock, family, [f"mode {text}", "ddx  on\r"])
+    writes, diffs, fix, fix_diffs = _ddx(module, mode, family, out["records"])
+    assert out["log"][-2:] == ["ddx_fix=applied: 39 cave words at 0xb10f40, then the commit word at 0x7d9ea4",
+                               f"result=ok mode={text} tries=1"]
+    assert out["writes"] == writes + fix and fix[-1] == ("cp", 0x7d9e80, 64)
+    assert out["diffs"] == diffs | fix_diffs
+    assert out["order"] == ["armed"] + ["w"] * len(writes + fix) + ["clear"]
+
+
+@pytest.mark.parametrize("seed", [
+    "0xb10f30 01",            # the zero guard below the cave
+    "0xb10fdc 0000000001",    # the zero guard above it
+    "0x7d9e94 0f",            # the stock code guard before the commit word
+    "0x7d9eb7 00",            # the last byte of the stock code guard after it
+    "0xb10fd8 01000000",      # the last cave word: neither stock nor fixed
+    "0x7d9ea4 37f34cb9",      # the commit word: neither stock nor fixed
+    "0x7d9ea4 37f34cb8",      # the commit word set while the cave is still zero
+])
+def test_emu_ddx_fix_a_guard_or_site_mismatch_writes_nothing_for_the_fix(emu, module, stock, seed):
+    out = _simulate(emu, module, stock, Family.PAL, ["mode 4k", "ddx on", f"seed {seed}"])
+    writes, diffs = _expected(module, Mode.UHD_32, Family.PAL, out["records"])
+    assert out["log"][-2].startswith("ddx_fix=refused at ") and out["log"][-2].endswith("; nothing written")
+    assert out["log"][-1] == "result=ok mode=4k tries=1"                 # open gate itself stays applied
+    assert out["writes"] == writes and out["diffs"] == diffs
+
+
+def test_emu_ddx_fix_a_failing_commit_write_puts_back_the_commit_word_then_the_cave(emu, module, stock):
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 5.7k", "ddx on", "corrupt 0x7d9ea4"])
+    writes, diffs, fix, _ = _ddx(module, Mode.K57_32, Family.NTSC, out["records"])
+    assert out["log"][-2] == ("ddx_fix=failed at 0x7d9ea4: a write or its read-back failed; the commit word, then the "
+                              "cave put back")
+    assert out["log"][-1] == "result=ok mode=5.7k tries=1"
+    assert out["writes"] == writes + fix + [fix[-1]] + fix[-2::-1]       # commit back first, then the cave, last first
+    assert out["diffs"] == diffs                                          # the fix left no byte behind
+    assert out["order"][0] == "armed" and out["order"][-1] == "clear"
+
+
+def test_emu_ddx_fix_already_applied_writes_nothing_more(emu, module, stock):
+    sites, _ = ddx_fix(DESIGNS)
+    cave = b"".join(r.new for r in sites[:-1])
+    out = _simulate(emu, module, stock, Family.NTSC, ["mode 4k", "ddx on", f"seed {sites[0].addr:#x} {cave.hex()}",
+                                                      f"seed {sites[-1].addr:#x} {sites[-1].new.hex()}"])
+    writes, diffs = _expected(module, Mode.UHD_32, Family.NTSC, out["records"])
+    assert out["log"][-2] == "ddx_fix=already_applied: the cave and the commit word hold the fix; nothing written"
+    assert out["writes"] == writes and out["diffs"] == diffs
+
+
+def test_emu_ddx_fix_on_without_open_gate_applied_writes_nothing(emu, module, stock):
+    for extra in (["ddx on"], ["mode 4k", "ddx on", "dial 1000000"]):
+        out = _simulate(emu, module, stock, Family.NTSC, extra)
+        assert out["log"][-1].startswith(("result=off", "result=gave_up"))
+        assert out["writes"] == [] and out["diffs"] == {}
+        assert not [line for line in out["log"] if line.startswith("ddx_fix=")]

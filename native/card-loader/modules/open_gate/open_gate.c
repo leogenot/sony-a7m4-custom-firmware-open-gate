@@ -16,6 +16,8 @@
  *     included below. Every site's bytes are read before any write; one foreign byte means no write at all.
  *   - The site image (og_module.h, generated) is beta's four presets with step 1 (dmmwb4688_v1) first, as CP RAM
  *     writes.
+ *   - Opt-in: ddx_fix, beside mode.txt, holding "on" adds ArcaneLantern's dead/hot-pixel fix right after open gate's
+ *     sites are in place, inside the same fuse (ddx_apply). Anything else, or no file, leaves it out.
  *
  * Host seam: tests/native/open_gate_emu.c defines OGM_EMU, og_sys.h's calls and the three ogm_* functions below,
  * then includes this file, so the same code runs against fake camera memory.
@@ -27,6 +29,7 @@
 #endif
 #include <pthread.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -153,6 +156,97 @@ static uintptr_t native_mode_at(const char **why)
     return at;
 }
 
+/* ddx_fix: ArcaneLantern's open-gate dead/hot-pixel fix (ddxbase_a7iv_v1, Issue #18; og_module.h), opt-in. It runs
+ * only when ddx_fix said "on" at start, right after open gate's own sites are in place, inside the same fuse. Every
+ * guard and site is read before any write: the guards must hold stock 6.02's bytes, each site its stock or its fixed
+ * bytes, and the commit word may hold its fixed bytes only when the whole cave does; otherwise nothing is written. Then
+ * the cave words, then the commit word (the cave is unreachable until it branches there), each read back. A failed
+ * write puts every touched site back to its starting bytes, the commit word first, then the cave (the kit's order). */
+enum { DDX_SITES = sizeof ogm_ddx_sites / sizeof ogm_ddx_sites[0], DDX_COMMIT = DDX_SITES - 1, DDX_FIXED = 1 };
+_Static_assert(offsetof(ogm_ddx_site, old) == sizeof(og_run) && offsetof(ogm_ddx_site, new) == sizeof(og_run) + 4,
+               "og_old and og_new must read a ddx site's bytes");
+
+static int ddx_wanted;
+
+/* ddx_fix's content: exactly "on", blanks trimmed. */
+static int ddx_on(const char *text)
+{
+    while (open_gate_mode_blank(*text)) text++;
+    size_t n = strlen(text);
+    while (n && open_gate_mode_blank(text[n - 1])) n--;
+    return n == 2 && !memcmp(text, "on", 2);
+}
+
+/* 0 when every guard is stock and every site known (held[i]: 0 stock, DDX_FIXED fixed), else why not and where. */
+static const char *ddx_check(og_mem *m, uint8_t *held, uint32_t *at, og_status *s)
+{
+    uint8_t cur[sizeof ogm_ddx_guards[0].bytes];
+    unsigned fixed = 0;
+    for (unsigned g = 0; g < sizeof ogm_ddx_guards / sizeof ogm_ddx_guards[0]; g++) {
+        *at = ogm_ddx_guards[g].addr;
+        if ((*s = og_mem_read(m, OG_CP, *at, cur, sizeof cur)) != OG_OK) return "a read failed";
+        if (!og_same(cur, ogm_ddx_guards[g].bytes, sizeof cur)) return "a guard is not stock 6.02's";
+    }
+    for (unsigned i = 0; i < DDX_SITES; i++) {
+        const og_run *r = &ogm_ddx_sites[i].run;
+        *at = r->addr;
+        if ((*s = og_mem_read(m, OG_CP, *at, cur, r->len)) != OG_OK) return "a read failed";
+        if (og_same(cur, og_old(r), r->len)) {
+            held[i] = 0;
+        } else if (og_same(cur, og_new(r), r->len)) {
+            held[i] = DDX_FIXED;
+            fixed++;
+        } else {
+            return "a site holds neither its stock nor its fixed bytes";
+        }
+    }
+    return held[DDX_COMMIT] == DDX_FIXED && fixed < DDX_SITES ? "the commit word is set but the cave is not" : 0;
+}
+
+/* The sites in order. On a failed write every touched site goes back to its starting bytes, the commit word first,
+ * then the cave from its last word: OG_IO, or OG_UNDO_FAILED when that failed too; *at is the site that failed. */
+static og_status ddx_write(og_mem *m, uint8_t *held, uint32_t *at)
+{
+    unsigned i = 0;
+    while (i < DDX_SITES && put(m, &ogm_ddx_sites[i].run, og_new(&ogm_ddx_sites[i].run), &held[i]) == OG_OK) i++;
+    if (i == DDX_SITES) return OG_OK;
+    *at = ogm_ddx_sites[i].run.addr;
+    og_status s = OG_IO;
+    for (unsigned k = DDX_SITES; k-- > 0;) {
+        const og_run *r = &ogm_ddx_sites[k].run;
+        if ((held[k] & TOUCHED) && put(m, r, held[k] & DDX_FIXED ? og_new(r) : og_old(r), &held[k]) != OG_OK)
+            s = OG_UNDO_FAILED;
+    }
+    return s;
+}
+
+static void ddx_apply(void)
+{
+    og_mem *m;
+    og_family family;
+    og_status s = og_mem_begin(&m, &family);
+    if (s != OG_OK) {
+        say("ddx_fix=failed status=%d: coprocessor memory not reachable; nothing written", (int)s);
+        return;
+    }
+    uint8_t held[DDX_SITES];
+    uint32_t at = 0;
+    const char *why = ddx_check(m, held, &at, &s);
+    if (why)
+        say("ddx_fix=%s at %#x: %s; nothing written", s == OG_OK ? "refused" : "failed", (unsigned)at, why);
+    else if (!memchr(held, 0, sizeof held))
+        say("ddx_fix=already_applied: the cave and the commit word hold the fix; nothing written");
+    else if ((s = ddx_write(m, held, &at)) == OG_OK)
+        say("ddx_fix=applied: %u cave words at %#x, then the commit word at %#x", (unsigned)DDX_COMMIT,
+            (unsigned)ogm_ddx_sites[0].run.addr, (unsigned)ogm_ddx_sites[DDX_COMMIT].run.addr);
+    else if (s == OG_IO)
+        say("ddx_fix=failed at %#x: a write or its read-back failed; the commit word, then the cave put back",
+            (unsigned)at);
+    else
+        say("ddx_fix=failed at %#x: a write failed and putting back failed too; cold boot needed", (unsigned)at);
+    og_mem_end(m);
+}
+
 static uint64_t now_ms(void)
 {
     struct timespec t = {0, 0};
@@ -183,6 +277,7 @@ static void *apply(void *arg)
                 return 0;
             }
             og_status s = og_reconcile(mode);
+            if (s == OG_OK && ddx_wanted) ddx_apply();
             (void)fuse_set("clear\n");
             if (s == OG_OK) {
                 say("result=ok mode=%s tries=%u", mode_name(mode), tries);
@@ -231,6 +326,11 @@ PilotStatus pilot_module_init(const PilotApi *api)
             "retry", mode_name(mode));
         return PILOT_STATUS_OK;
     }
+    char ddx[OPEN_GATE_MODE_MAX_BYTES + 1] = {0};
+    PilotStatus ddx_read = api->file->read(api->file, "ddx_fix", ddx, sizeof ddx);
+    ddx_wanted = ddx_read == PILOT_STATUS_OK && ddx_on(ddx);
+    if (!ddx_wanted && ddx_read != PILOT_STATUS_NOT_FOUND)
+        say("ddx_fix=off: ddx_fix does not hold \"on\"; the fix is not applied");
     pthread_attr_t attr;
     pthread_t thread;
     int started = pthread_attr_init(&attr) == 0 &&
