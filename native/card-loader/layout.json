@@ -63,7 +63,7 @@
   "pilot_modules.c": "d49273f14ba4dc474732fe01655d638d62caa0e23f843807621171ea8be12d28",
   "modules/hello/hello.c": "c29712344cb46541abb631eac7331d665f34dc4e1ee2e90f53922ba451e3220c",
   "modules/probe/probe.c": "de51654a11c859e00a61e220093c1a7e8bf4690f0aa1895a5c4482b72af37a8a",
-  "modules/open_gate/open_gate.c": "4b40f0c72fa2b6d436030068064630a6671f15b9e91e72c9fb281a167288e218",
+  "modules/open_gate/open_gate.c": "ffa700514107a931f0b1464652ef75d048fbb26c570b68e9c3aa8858d2393ce1",
   "modules/open_gate/og_config.h": "64efa3f5aaef8615c4c0219c1decdedf530e00ff84e9fddc7ea5b5818538faff",
   "modules/open_gate/og_module.h": "ab150aa0ef7a5cd73bdfaec600ef28b4622d5d4d7433d4bc2cf085337b2c803c",
   "../open-gate/og_mem.c": "aea4f61135959ae1defdb1ff01c18aba16369dabd10857b52a46cff6ff6bcc25",
@@ -108,8 +108,8 @@
     "../open-gate/og_sys.h",
     "modules/open_gate_mode.h"
    ],
-   "bytes": 57176,
-   "sha256": "fdabf50db7711915b1deeaa41f36c8c93b2af22ed8468ca5c41412055345de6f"
+   "bytes": 57208,
+   "sha256": "c20f864cadcb74ccd674dbe8664f6bb6848e69c7061443c951cdfff1c72ff019"
   }
  }
 }

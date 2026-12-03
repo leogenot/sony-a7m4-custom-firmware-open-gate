@@ -41,7 +41,8 @@ the frame. The fix makes those modes use Sony's own full-sensor defect list inst
   otherwise nothing is written (`ddx_fix=refused`) and open gate stays applied. Then step 1, the 39 cave words at
   `0xb10f40`..`0xb10fdc` (unreachable on their own), then step 2, the one commit word at `0x7d9ea4` that branches
   there, each written by DMA and read back like open gate's own sites. If a write fails, the commit word goes back
-  first, then the cave (the kit's put-back order). If both are already in place, nothing is written.
+  first, then the cave (the kit's put-back order); if the commit word itself can't go back, the cave is left in place
+  so the branch never lands on zeros (cold start needed). If both are already in place, nothing is written.
 - **Turn it off:** delete `ddx_fix` (or write anything but `on`), then cold start (battery out): the fix is in RAM only.
 - **Log:** a `ddx_fix=` line just before `result=`: `applied`, `already_applied`, `refused` (with the address and
   why), `failed` (put back, or putting back failed too: cold start), or `off` when the file holds something else.
@@ -98,7 +99,8 @@ the coprocessor still not ready after two minutes).
   - dial on movie: retries, logs the wait once, gives up after the window; back on stills it applies on the next try;
   - `ddx_fix` absent or not `on`: only open gate's writes. `on`: open gate's writes, then the 39 cave words, then
     the commit word, all inside the fuse. A changed guard or site byte: no fix writes, open gate still `result=ok`.
-    A failing commit write: the commit word put back, then the cave, leaving no byte changed. Already applied: no
+    A failing commit write: the commit word put back, then the cave, leaving no byte changed. A commit word that
+    can't go back: the cave keeps its fixed words. Already applied: no
     writes. Mode off, or no open gate applied: no writes.
 - The fix's 40 old values and four guards are stock 6.02 `CPAPP-B.BIN`'s (the SHA-256 both designs name), no open-gate
   site touches any of them, and a design that isn't the pinned one is refused.

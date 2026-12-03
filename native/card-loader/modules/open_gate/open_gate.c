@@ -204,7 +204,8 @@ static const char *ddx_check(og_mem *m, uint8_t *held, uint32_t *at, og_status *
 }
 
 /* The sites in order. On a failed write every touched site goes back to its starting bytes, the commit word first,
- * then the cave from its last word: OG_IO, or OG_UNDO_FAILED when that failed too; *at is the site that failed. */
+ * then the cave from its last word: OG_IO, or OG_UNDO_FAILED when that failed too; *at is the site that failed. If the
+ * commit word can't go back it may still branch to the cave, so the cave is left as it is (the kit's order too). */
 static og_status ddx_write(og_mem *m, uint8_t *held, uint32_t *at)
 {
     unsigned i = 0;
@@ -214,8 +215,10 @@ static og_status ddx_write(og_mem *m, uint8_t *held, uint32_t *at)
     og_status s = OG_IO;
     for (unsigned k = DDX_SITES; k-- > 0;) {
         const og_run *r = &ogm_ddx_sites[k].run;
-        if ((held[k] & TOUCHED) && put(m, r, held[k] & DDX_FIXED ? og_new(r) : og_old(r), &held[k]) != OG_OK)
+        if ((held[k] & TOUCHED) && put(m, r, held[k] & DDX_FIXED ? og_new(r) : og_old(r), &held[k]) != OG_OK) {
+            if (k == DDX_COMMIT) return OG_UNDO_FAILED;   /* it may still branch to the cave: keep the cave */
             s = OG_UNDO_FAILED;
+        }
     }
     return s;
 }
