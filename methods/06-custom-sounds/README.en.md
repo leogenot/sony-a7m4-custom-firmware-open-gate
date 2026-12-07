@@ -6,6 +6,8 @@ Adds **Custom Shutter Sound** and **Custom Focus Sound** under Shooting → Shut
 
 AF-S / AF-A focus confirmation uses a separate clip or the stock default. Each sound slot stores its own switch, WAV and volume. Silent mode suppresses both custom sounds.
 
+On builds with sound shortcuts, open Custom Key/Dial Set. for stills or movies, then assign Custom Shutter Sound and Custom Focus Sound to buttons under Shutter/Silent. On builds with Fn-menu integration, both items can also be added under Fn Menu Settings → Shooting → Shutter/Silent. Hardware buttons have been confirmed on an ILCE-7M4; Fn-menu integration has passed dual-ASLR offline emulation and remains pending on-camera verification. [Shortcut patch locations and method](IMPLEMENTATION.md#sound-shortcuts) · [Fn-menu integration](IMPLEMENTATION.md#sound-fn-menu)
+
 Focus and shutter sounds **preempt each other, with the latest trigger taking priority**. Focus confirmation interrupts a playing shutter clip; taking a photo interrupts the focus clip. Another focus confirmation can interrupt and restart the focus clip. During a burst, each new exposure retriggers the sound. After activity stops, the final clip finishes naturally without replaying older requests.
 
 ## Long sessions
@@ -98,6 +100,12 @@ For missing or incorrect menu text, see the [resource-only repair](menu-resource
 ```powershell
 python -m a7m4.custom_sound verify-resources --fs-root local/final-package-fs
 ```
+
+## Shutter sound during high-speed bursts
+
+Closing and reopening the player for each shot takes time between exposures. A new exposure can interrupt the previous sound, and waiting requests can merge. The burst fix adds silence after a short shutter clip to keep the player ready between shots. Each subsequent exposure notification restarts playback at the first sample, so the sound follows changes in shooting cadence.
+
+Developers can apply `--burst` to the listed integrated AP and CP inputs and include both outputs together. In native-code replay with a roughly 70 ms clip and 100 ms between triggers, all three modeled startup delays produced 20 playback starts for 20 triggers. The first shot still incurs startup latency. Exposure-to-speaker timing on a camera remains unmeasured. [Build commands, compatible inputs and validation conditions](../../native/custom-sounds/burst/README.md)
 
 ## Source and firmware integration
 

@@ -268,8 +268,8 @@ flowchart LR
 - **Menu.** The Open Gate page is the custom firmware's Custom Shutter Sound page, taken over: renamed, moved to
   Shooting > Media, with one setting whose callbacks go into the module. No Sony string changes.
 
-Details: [the open-gate method](methods/11-open-gate/README.en.md) ·
-[the module, records, hooks and relocations](native/open-gate/README.md).
+Details: [the open-gate method](methods/11-open-gate/START-UP-MODULE.en.md) ·
+[the module, records, hooks and relocations](native/open-gate/MODULE.md).
 
 ## Build it yourself
 
@@ -303,11 +303,13 @@ Offline checks: `python -m pytest tests/test_open_gate.py`. Set `OG_DESIGNS` and
 
 | Path | What |
 | --- | --- |
-| [`methods/11-open-gate/`](methods/11-open-gate/README.en.md) | The open-gate method: modes, menu, build, limits, and [research notes on 1080p open gate](methods/11-open-gate/HD-RESEARCH.md) |
-| [`native/open-gate/`](native/open-gate/README.md) | The module's C and assembly, `layout.json` (every pinned input, address and hook) and `stored_record.json` |
+| [`methods/11-open-gate/`](methods/11-open-gate/START-UP-MODULE.en.md) | The open-gate method: modes, menu, build, limits, and [research notes on 1080p open gate](methods/11-open-gate/HD-RESEARCH.md) |
+| [`native/open-gate/`](native/open-gate/MODULE.md) | The module's C and assembly, `layout.json` (every pinned input, address and hook) and `stored_record.json` |
 | `a7m4/open_gate.py`, `a7m4/open_gate_sites.py` | The build: presets, module link, `appFw.so` and string bank edits, packaging |
 | `tests/test_open_gate.py`, `tests/native/` | The offline checks |
-| [`methods/00` to `10`](README.en.md#2-fastboot-modification-methods) | Erlla's methods: SD recovery, signing, version, FL2/FL3, batteries, lens AF, sounds, aspect ratios, LUTs, shell, white balance |
+| [`methods/00` to `10`](README.en.md#2-modification-methods) | Erlla's methods: SD recovery, signing, version, FL2/FL3, batteries, lens AF, sounds, aspect ratios, LUTs, shell, white balance |
+| [Erlla's open gate](methods/11-open-gate/README.en.md) ([implementation](methods/11-open-gate/IMPLEMENTATION.md), [source](native/open-gate/README.md)) | Erlla's own open gate (method 11), a separate implementation that patches `appFw.so`, `libmpr.so`, `cpapp-b.bin` and `av-cam.bin`. Its files sit next to ours in `native/open-gate/` |
+| [`methods/12-uncropped-4k60-ff/`](methods/12-uncropped-4k60-ff/README.en.md) | Erlla's uncropped full-frame 4K 60p/50p (method 12) |
 | [`no-fastboot-install/`](no-fastboot-install/README.en.md) | Erlla's install route and the M4 Camera Tool's source |
 | [`keys/published/`](keys/published/README.md) | The published signing key pair |
 
