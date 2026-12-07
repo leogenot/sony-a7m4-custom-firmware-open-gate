@@ -76,23 +76,25 @@ If a problem occurs, actively investigate using this session's logs, the source 
 
 Download firmware packages, M4 Camera Tool and the Fastboot toolkit from [Releases](https://github.com/Erlla/sony-a7m4-custom-firmware/releases). The camera tool does not validate the firmware package on the card; follow the installation guide to check files and prerequisites.
 
-## 2. Fastboot modification methods
+## 2. Modification methods
 
 The Fastboot route requires a **Multi-port flashing cable and an RP2040-Zero boot bridge**; a normal USB cable is insufficient. Complete [wiring](docs/wiring.en.md), [setup](docs/setup.en.md) and your camera's backup before using a method below. Feature source and installation routes are documented separately; consult each method's integration notes when combining features.
 
 | Method | Function | Guide |
 |---|---|---|
 | SD update recovery | Trigger the camera's SD recovery updater from Fastboot while preserving same-body settings. | [Instructions](methods/00-sd-recovery/README.en.md) |
-| Custom update signing | Replace the update key and modify key verification to support self-signed packages. | [Instructions](methods/01-custom-signing/README.en.md) |
+| Custom update signing | Replace the update key and modify key verification for self-signed packages, plus a standalone `BODYDATA.DAT` embedded-updater patch and 12-point deep-verify tool. | [Instructions](methods/01-custom-signing/README.en.md) |
 | Firmware version display | Set the firmware version reported by the camera. | [Instructions](methods/02-firmware-version/README.en.md) |
 | FL2 / FL3 port | Port FX2 FL2/FL3 Creative Looks and colour configuration, and embed two alternative parameter sets in RAW files for direct selection in Edit. | [Instructions](methods/03-fl2-fl3/README.en.md) |
 | Third-party batteries | Show battery percentage and suppress the caution while retaining charging and temperature protection. Updates still require a Sony battery. | [Instructions](methods/04-third-party-battery/README.en.md) |
 | Lens AF capability filtering | Retain lens-reported capabilities and speed profiles; no focus-speed improvement is promised. | [Instructions](methods/05-third-party-lens-af/README.en.md) |
-| Custom sounds | Import WAVs from SD for mechanical/electronic shutters; focus and shutter sounds preempt each other, with the latest trigger taking priority and separate clips and volumes. May take a few seconds to activate after power-on. | [Instructions](methods/06-custom-sounds/README.en.md) |
+| Custom sounds | Import WAVs from SD for mechanical/electronic shutters; focus and shutter sounds preempt each other with separate clips/volumes, custom buttons and Fn-menu (Shutter/Silent) support. May take a few seconds to activate after power-on. | [Instructions](methods/06-custom-sounds/README.en.md) |
 | Custom aspect ratios | Add 17:6, 65:24, 5:4, 7:6, 21:9 and 2.35:1 with matching menu icons and JPEG / HEIF cropping; preserve RAW area and photo proportions in normal automatic review. | [Instructions](methods/07-custom-aspect-ratios/README.en.md) |
-| Custom LUTs | Import converted JSON LUTs individually from SD; 16 replaceable slots with touch selection from the number column, eight adjustments plus strength per filter, and approximately one-second loading on first use after power-on. | [Instructions](methods/08-custom-lut/README.en.md) |
-| Shell / SSH | Activation and integration of network Telnet, USB shell, SSH / SFTP and Multi UART root terminals. | [Instructions](methods/09-shell-access/README.en.md) |
+| Custom LUTs (Custom Creative Look) | Import converted JSON LUTs individually from SD; 16 replaceable slots with touch selection, eight adjustments plus strength, 34-language renaming and Fn-menu integration, and approximately one-second loading on first use after power-on. | [Instructions](methods/08-custom-lut/README.en.md) |
+| Shell / SSH | Activation and integration of network Telnet, USB shell, SSH / SFTP (including the 8-file bounded RAM-log upgrade) and Multi UART root terminals. | [Instructions](methods/09-shell-access/README.en.md) |
 | White-balance tuning | Set Ambience to −1, retain Standard at 0, and set White priority to 97 using the existing AWB settings. | [Instructions](methods/10-awb-priority/README.en.md) |
+| OpenGate (3:2 full-sensor video) | Native Movie File Format menu entries for 4K (3840×2560) and 5.7K (5760×3840) 3:2 OpenGate in NTSC 24p & PAL 25p; four-core pure firmware-branch architecture, zero-blink preview refresh, 5.7K playback guard, and bidirectional Proxy exclusion. | [Instructions](methods/11-open-gate/README.en.md) |
+| Uncropped Full-Frame 4K 60P / 50P | Uses full-frame `0x5002` (3504×2336) high-speed readout and dual-core `SRC1` scaling to add uncropped `XAVC S` (H.264) and `XAVC HS` (H.265) 4K 60P/50P with Active EIS FOV parity and real 720p/1080p Proxy recording. | [Instructions](methods/12-uncropped-4k60-ff/README.en.md) |
 
 ### Documentation navigation
 
@@ -176,6 +178,8 @@ Thanks to the following projects for sharing the research referenced here:
 | [QAQLeonard/a7c2-fl23-research](https://github.com/QAQLeonard/a7c2-fl23-research) | FL2 / FL3 parameters and installation research. |
 | [Hearts-Ace/sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | Native colour parameters, grid lifecycle, LUT fitting and synthetic dense-chart research. Special thanks to author **Hearts-Ace for substantial support with the training methodology**. |
 | [751K/sony-look-bridge](https://github.com/751K/sony-look-bridge) | Sony Edit RAW-development operators and Creative Look matrix/Gamma implementation, used for the native frontend of the M4 computer model. |
+| [ArcaneLantern/a7iv-open-gate-test](https://github.com/ArcaneLantern/a7iv-open-gate-test/tree/2f2a02190808797a01b31a27d5eb17cfea3d4820) | Early A7 IV 3:2 OpenGate testing, sensor readout and video-pipeline exploration reference. |
+| [leogenot/sony-a7m4-custom-firmware-open-gate](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate) | A7 IV OpenGate custom firmware design, sensor/codec table deltas and native menu integration reference. |
 | [DavidBuchanan314/fwtool.py](https://github.com/DavidBuchanan314/fwtool.py/tree/a7iv) and [ma1co/fwtool.py](https://github.com/ma1co/fwtool.py) | Firmware container formats and extraction. |
 | [ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) | Sony camera protocols and firmware research. |
 | [q19032/Sony-firmware-unpacker](https://github.com/q19032/Sony-firmware-unpacker) | Firmware decryption and key derivation research. |

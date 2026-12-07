@@ -1,6 +1,6 @@
 # Shell / SSH: network, USB and Multi UART
 
-[中文](README.md) · [Fastboot modification methods](../../README.en.md#2-fastboot-modification-methods)
+[中文](README.md) · [Modification methods](../../README.en.md#2-modification-methods)
 
 Four root-terminal access methods are documented for Sony ILCE-7M4 / A7 IV. The normal-system recipes use the verified official **6.02** ELF layouts; the ULOGIO creation routines come from official **1.05 p15**. UART uses the existing BusyBox ash in p1.
 
@@ -8,7 +8,7 @@ Four root-terminal access methods are documented for Sony ILCE-7M4 / A7 IV. The 
 |---|---|---|---|
 | Telnet | IP network, TCP 23, plaintext without a login password | Normal camera system | [ULOGIO network and USB restoration](telnet-usb.md) |
 | USB shell | Sony service USB bulk, after Senser authentication | Normal camera system | [The same ULOGIO recipe](telnet-usb.md) |
-| SSH / SFTP | IP network, TCP 22, public key; service account with UID/GID 0 | Normal camera system | [sshd startup and NSS account](ssh-sftp.md) |
+| SSH / SFTP | IP network, TCP 22, public key; service account with UID/GID 0 | Normal camera system | [sshd startup, NSS account & 8-file bounded RAM-log upgrade](ssh-sftp.md) |
 | Multi UART | Multi cable, RP2040, Cetus bridge; 115200 8N1 | p1 updater system | [Independent UART root shell](uart.md) |
 
 SFTP is part of SSH. Wi-Fi is an IP carrier rather than a separate shell method. Sony USB bulk does not require USB networking. Multi UART reaches the camera through the CP serial interface, even though the host talks to an RP2040 USB serial port.

@@ -19,7 +19,7 @@ builds (`og-diag 1`), quoted by their line tags.
 
 | Reason | Source | Applies to this build? |
 | --- | --- | --- |
-| Step 1 (taller raw write buffer, `dmmwb4688_v1`) "only works straight after a cold boot with the dial on stills, before movie mode has been used" | `apply.py:381` | **No.** The build writes step 1 into `DmmCfg.bin`, so it is in place from boot ([README](README.en.md)) |
+| Step 1 (taller raw write buffer, `dmmwb4688_v1`) "only works straight after a cold boot with the dial on stills, before movie mode has been used" | `apply.py:381` | **No.** The build writes step 1 into `DmmCfg.bin`, so it is in place from boot ([README](START-UP-MODULE.en.md)) |
 | The kit writes over USB: "Turn it on, dial on stills, and connect the USB cable. USB Connection Mode: Mass Storage" | `apply.py:176`, `apply.py:334`, kit `README.md:54`, `:66` | **No.** The kit always writes in USB service mode, with live view stopped. It never wrote with movie live view running |
 | Our module copies the kit | `og.c:4-5` header, `og.c:83` (`og_power_on` returns on movie), `og.c:92` (`og_select` returns `OG_WRONG_DIAL`), `og_menu.c:58` (Mode disabled on movie) | It is the rule under question |
 
