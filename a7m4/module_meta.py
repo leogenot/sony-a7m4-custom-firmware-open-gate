@@ -161,7 +161,8 @@ def _option(item: object) -> OptionSpec:
     elif kind == "enum":
         choices = item.get("choices")
         if (not isinstance(choices, list) or not 1 <= len(choices) <= _MAX_CHOICES
-                or not all(isinstance(c, str) and _VALUE.fullmatch(c) for c in choices) or len(set(choices)) != len(choices)):
+                or not all(isinstance(c, str) and _VALUE.fullmatch(c) for c in choices)
+                or len(set(choices)) != len(choices)):
             raise MetaError("META_JSON", f"option {key} needs 1 to {_MAX_CHOICES} unique choices.")
         spec = OptionSpec(key, title, "enum", default, tuple(choices))
     elif kind == "int":
