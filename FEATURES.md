@@ -16,11 +16,21 @@ order.
 - **Saves:** what Erlla's method writes to the camera's own storage while you use it. A card module would keep this
   on the card instead.
 - **Card status:**
-  - *planned (main app only):* everything it needs is in the main app, so it can be a card module now.
-  - *needs image-processor research:* it changes the CP or the encoder. Running that from the card needs research
-    first ([ROADMAP.md](ROADMAP.md), M4).
+  - *planned (main app only):* everything it needs is in the main app, so it can be a card module once the loader
+    works (M1, M2).
+  - *planned with the CP helper:* it changes the CP's code. Once the CP helper (M1b) is flashed, a card module can
+    patch the CP's code in memory, so it can be a card module (M5).
+  - *needs the encoder helper (M1c):* it changes the encoder's code, which only the planned encoder helper can patch
+    from the card.
+  - *needs image-processor research:* it changes the CP, but whether the CP helper covers all of it hasn't been
+    worked out yet.
   - *flash-only unless rebuilt RAM-only:* it depends on data written to the camera's flash, and would have to be
     redesigned to work from memory.
+
+The CP and encoder helpers are small, generic pieces flashed once, like the loader. They do nothing until a card
+module asks them to patch something ([ROADMAP.md](ROADMAP.md)). Because they use the same free space in the CP and
+encoder images as Erlla's flashed features, our card build and Erlla's flashed build can't be installed on the same
+camera.
 
 ## Features
 
@@ -28,19 +38,19 @@ order.
 |---|---|---|---|---|
 | [03](methods/03-fl2-fl3/README.en.md) | FL2 / FL3 Creative Looks (from the FX2) | Main app, CP, FX2 colour data, CP NOR | Colour data on the CP NOR and the settings copies | flash-only unless rebuilt RAM-only |
 | [04](methods/04-third-party-battery/README.en.md) | Third-party batteries: show the percentage, drop the caution | Main app (`appFw.so` only) | Nothing | planned (main app only) |
-| [05](methods/05-third-party-lens-af/README.en.md) | Third-party lens AF capability filter (untested upstream) | CP | Nothing | needs image-processor research |
+| [05](methods/05-third-party-lens-af/README.en.md) | Third-party lens AF capability filter (untested upstream) | CP | Nothing | planned with the CP helper |
 | [06](methods/06-custom-sounds/README.en.md) | Custom shutter and focus sounds | Main app, resources, CP | Imported sounds and their settings | needs image-processor research |
-| [07](methods/07-custom-aspect-ratios/README.en.md) | Custom aspect ratios (17:6, 65:24, 5:4, 7:6, 21:9, 2.35:1) | Main app, resources, CP | The chosen ratio (`/setting/custom_aspect_v2.dat`) | needs image-processor research |
-| [08](methods/08-custom-lut/README.en.md) | Custom LUTs imported from the card | Main app, resources, CP | Imported looks and their settings | needs image-processor research |
-| [10](methods/10-awb-priority/README.en.md) | White balance tuning (AWB priority values) | CP | Nothing | needs image-processor research |
-| [11](methods/11-open-gate/README.en.md) | Open gate: 3:2 full-sensor video | Erlla: main app, CP, av-cam, DmmCfg. The flashed betas: `appFw.so`, DmmCfg and strings only | Per-slot modes (`/setting/og_mr_slots.dat`) | open gate 4K/5.7K 24/25p: planned. 3.5K 60p (and the other 60p modes): needs image-processor research |
-| [12](methods/12-uncropped-4k60-ff/README.en.md) | Uncropped full-frame 4K 60p / 50p | Main app, CP, av-cam | Per-slot modes | needs image-processor research |
+| [07](methods/07-custom-aspect-ratios/README.en.md) | Custom aspect ratios (17:6, 65:24, 5:4, 7:6, 21:9, 2.35:1) | Main app, resources, CP | The chosen ratio (`/setting/custom_aspect_v2.dat`) | planned with the CP helper |
+| [08](methods/08-custom-lut/README.en.md) | Custom LUTs imported from the card | Main app, resources, CP | Imported looks and their settings | planned with the CP helper |
+| [10](methods/10-awb-priority/README.en.md) | White balance tuning (AWB priority values) | CP | Nothing | planned with the CP helper |
+| [11](methods/11-open-gate/README.en.md) | Open gate: 3:2 full-sensor video | Erlla: main app, CP, av-cam, DmmCfg. The flashed betas: `appFw.so`, DmmCfg and strings only | Per-slot modes (`/setting/og_mr_slots.dat`) | open gate 4K/5.7K 24/25p: planned (M3). 3.5K 60p and the other 60p modes: needs the encoder helper (M1c) |
+| [12](methods/12-uncropped-4k60-ff/README.en.md) | Uncropped full-frame 4K 60p / 50p | Main app, CP, av-cam | Per-slot modes | needs the encoder helper (M1c) |
 | [13](methods/13-suppress-ntsc-pal-popup/README.en.md) | Suppress the NTSC/PAL start-up popup and the XAVC HS 4:2:2 10-bit playback popup | Main app (`appFw.so` only) | Nothing | planned (main app only) |
 | [14](methods/14-bypass-media-speed-check/README.en.md) | Skip the card speed-class check for movies | Main app (`libmpr.so`, optionally `appFw.so`) | Nothing | planned (main app only) |
-| [15](methods/15-oversampled-35k-1080p/README.en.md) | 3.5K oversampled full-frame 1080p | Main app, CP, av-cam (same pipeline as 11 and 12) | Per-slot modes | needs image-processor research |
-| [16](methods/16-native-3d-lut/README.en.md) | Sony's native 3D LUTs with your own `.cube` files | Main app, CP (new CP code), DmmCfg | Imported LUTs (`/log/lut`) | needs image-processor research |
-| [17](methods/17-oversampled-58k-pal50p/README.en.md) | 5.8K oversampled PAL 50p video | Main app, CP (new CP code); encoder and `libmpr.so` stay stock | Per-slot modes | needs image-processor research |
-| [18](methods/18-display-color-calibration/README.en.md) | Rear LCD colour calibration | Main app (`appFw.so`, `libObj.so`), CP | The calibration (`/setting/dcal.bin`) | needs image-processor research |
+| [15](methods/15-oversampled-35k-1080p/README.en.md) | 3.5K oversampled full-frame 1080p | Main app, CP, av-cam (same pipeline as 11 and 12) | Per-slot modes | planned: CP helper + encoder tables; one part needs the encoder helper |
+| [16](methods/16-native-3d-lut/README.en.md) | Sony's native 3D LUTs with your own `.cube` files | Main app, CP (new CP code), DmmCfg | Imported LUTs (`/log/lut`) | planned with the CP helper |
+| [17](methods/17-oversampled-58k-pal50p/README.en.md) | 5.8K oversampled PAL 50p video | Main app, CP (new CP code); encoder and `libmpr.so` stay stock | Per-slot modes | planned with the CP helper |
+| [18](methods/18-display-color-calibration/README.en.md) | Rear LCD colour calibration | Main app (`appFw.so`, `libObj.so`), CP | The calibration (`/setting/dcal.bin`) | planned with the CP helper |
 
 Notes:
 
@@ -50,6 +60,9 @@ Notes:
   in memory, and four writes to the CP's memory instead of the `DmmCfg.bin` edit. It is kept on the
   [`card-loader-open-gate`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/tree/card-loader-open-gate)
   branch. Erlla's current method also changes the CP and the encoder, for the 3.5K 60p mode and the hot-pixel fix.
+- **12** and **15:** most of 15's encoder changes are table data a card module can write to memory, as the open gate
+  module already does; one part (choosing the right encoder table row) needs encoder code. 12 changes the encoder's
+  code outright (a locking fix and the full-frame proxy routing), so it waits for the encoder helper.
 - **16** and **17** are ported by Erlla from
   [xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions) (Apache-2.0).
 
