@@ -189,10 +189,21 @@ def test_quarantine_follows_the_latest_fuse_record(picker, card, records, token,
     assert only(picker.inspect()).quarantine == expected
 
 
-def test_unreadable_fuse_record_counts_as_tripped(picker, card):
+@pytest.mark.parametrize("log", [
+    FUSE.format("COMPLETE", "-") + "PILOT_FUSE garbage\n",
+    FUSE.format("ARMED", "-") + FUSE.format("COMPLETE", "-").rstrip("\n"),   # torn append: the loader skips it
+    FUSE.format("COMPLETE", "-") + "\n",                                      # blank latest line
+], ids=["garbage", "torn", "blank"])
+def test_unreadable_fuse_record_counts_as_tripped(picker, card, log):
     put(card, "pilot/sample.so", module_bytes())
-    put(card, "pilot/state/sample/fuse.log", FUSE.format("COMPLETE", "-") + "PILOT_FUSE garbage\n")
+    put(card, "pilot/state/sample/fuse.log", log)
     assert only(picker.inspect()).quarantine == "tripped"
+
+
+def test_crlf_fuse_record_is_read(picker, card):
+    put(card, "pilot/sample.so", module_bytes())
+    put(card, "pilot/state/sample/fuse.log", FUSE.format("COMPLETE", "-").replace("\n", "\r\n"))
+    assert only(picker.inspect()).quarantine == "none"
 
 
 def test_retry_writes_a_fresh_16_hex_token(picker, card):
