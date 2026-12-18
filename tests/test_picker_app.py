@@ -105,3 +105,8 @@ def test_choose_card_says_whether_a_card_was_chosen(bundle, card, monkeypatch):
     bridge._attach(FakeWindow([str(card)]))
     reply = bridge.choose_card()
     assert reply["chosen"] is True and reply["card"]["root"] == str(card)
+
+
+def test_releases_are_listed_oldest_first_by_number():
+    from picker.app import _by_version
+    assert _by_version(["0.10", "0.2", "0.9", "1.0-beta"]) == ["0.2", "0.9", "0.10", "1.0-beta"]

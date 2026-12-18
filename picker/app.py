@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import threading
@@ -153,12 +154,18 @@ class Bridge:
                 self._picker = None     # removed or replaced: the page asks for a card again
             else:
                 card = {**_view_json(view), "size": _size_label(view.root)}
-        reply = {"ok": error is None, "card": card, "releases": sorted(self._bundle.releases.loaders),
+        reply = {"ok": error is None, "card": card, "releases": _by_version(self._bundle.releases.loaders),
                  "bundled": [asdict(meta) for _, meta in self._bundle.modules.values()],
                  "catalog": self._bundle.catalog}
         if error is not None:
             reply["error"] = {"code": error.code, "message": str(error), "hint": error.hint}
         return reply
+
+
+def _by_version(names) -> list[str]:
+    """Release names oldest first, comparing numbers as numbers (0.9 before 0.10)."""
+    return sorted(names, key=lambda name: [(0, int(part), "") if part.isdigit() else (1, 0, part)
+                                           for part in re.split(r"(\d+)", name)])
 
 
 def _view_json(view: CardView) -> dict:
