@@ -265,7 +265,8 @@ class CardPicker:
             raise CardError("NOT_PREPARED", "This card has no pilot folder yet.", "Prepare the card first.")
 
     def _require_room(self, view: CardView) -> None:
-        if sum(module.enabled for module in view.modules) >= MAX_MODULES:
+        loaded = [module for module in view.modules if module.enabled and _ID.fullmatch(module.id)]
+        if len(loaded) >= MAX_MODULES:   # the loader ignores files whose names aren't module ids
             raise CardError("TOO_MANY", f"The loader loads at most {MAX_MODULES} modules.", "Turn one off first.")
 
     def _module_paths(self, module: ModuleId) -> list[Path]:

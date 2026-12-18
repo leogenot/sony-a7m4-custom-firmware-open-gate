@@ -133,6 +133,8 @@ def test_set_enabled_refuses_incompatible_unknown_and_too_many(picker, card):
     with pytest.raises(CardError) as caught:
         picker.set_enabled("sample", True)
     assert caught.value.code == "TOO_MANY"
+    (card / "pilot/m15.so").rename(card / "pilot/Not An Id.so")  # the loader skips it, so it takes no slot
+    assert picker.set_enabled("sample", True).modules[-1].enabled
 
 
 def test_save_options_writes_config_txt_in_schema_order(picker, card):
