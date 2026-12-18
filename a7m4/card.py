@@ -389,21 +389,28 @@ def _options(metadata: ModuleMetadata | None, config: Path) -> dict[str, OptionV
     return defaults
 
 
-def _tail_lines(path: Path) -> list[str]:
+def _tail(path: Path) -> bytes:
+    """The end of a log, where its latest record is; empty when missing."""
     try:
         with open(path, "rb") as stream:
             stream.seek(max(0, stream.seek(0, os.SEEK_END) - _TAIL_BYTES))
-            return stream.read(_TAIL_BYTES).decode("ascii", "replace").splitlines()
+            return stream.read(_TAIL_BYTES)
     except OSError:
-        return []
+        return b""
 
 
 def _quarantine(state_dir: Path) -> Quarantine:
-    """The loader's view of state/<id>/fuse.log: a latest ARMED becomes TRIPPED at boot; unreadable stays skipped."""
-    lines = [line for line in _tail_lines(state_dir / "fuse.log") if line.strip()]
-    if not lines:
+    """The loader's view of state/<id>/fuse.log (pilot_fuse_open): the latest record is the line before the final LF.
+
+    A latest ARMED becomes TRIPPED at boot, and a torn, blank or unreadable latest record stays skipped.
+    """
+    tail = _tail(state_dir / "fuse.log")
+    if not tail:
         return "none"
-    record = _FUSE.fullmatch(lines[-1].strip())
+    record = None
+    if tail.endswith(b"\n"):
+        line = tail[:-1].rsplit(b"\n", 1)[-1].removesuffix(b"\r")
+        record = _FUSE.fullmatch(line.decode("ascii", "replace"))
     if record and record.group(1) in ("COMPLETE", "RETRY"):
         return "none"
     token = _read_token(state_dir / "retry")
@@ -421,7 +428,7 @@ def _read_token(path: Path) -> str | None:
 
 
 def _last_result(log: Path) -> str | None:
-    for line in reversed(_tail_lines(log)):
+    for line in reversed(_tail(log).decode("ascii", "replace").splitlines()):
         if "result=" in line:
             text = "".join(ch if ch.isprintable() else "?" for ch in line.strip())
             return text[:_RESULT_CHARS]
