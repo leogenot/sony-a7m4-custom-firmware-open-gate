@@ -69,7 +69,8 @@ code on request. Pilot has no encoder helper, so this is new work. It starts aft
   (`nflasha3`), and a confirmed way to recover a camera whose encoder hangs at start-up. Erlla's
   [Fastboot backup](methods/00-sd-recovery/README.en.md) does not include that partition.
 
-The encoder helper is needed for method 12 (uncropped 4K 60p) and for one part of method 15 (3.5K oversampled HD).
+The encoder helper is needed for method 12 (uncropped 4K 60p), the open gate 60p modes (11), and one part of method
+15 (3.5K oversampled HD).
 
 ## What flashed helpers mean for "stock"
 
@@ -77,7 +78,8 @@ The loader, the CP helper and the encoder helper are the only flashed pieces. Ea
 the same however many modules you use: features live on the card, not in flash.
 
 **Card out, battery out, cold start = stock** still holds: with no card, no module runs, so the helpers stay
-installed but do nothing, and the camera behaves as stock 6.02. Only a full reflash of stock 6.02 removes them.
+installed but do nothing, and the camera behaves as stock 6.02. A helper's stock restore package, or a full reflash
+of stock 6.02, removes it.
 
 The helpers use the same free space in the CP and encoder programs as Erlla's flashed features, so our card build and
 Erlla's flashed build can't be installed on the same camera.
