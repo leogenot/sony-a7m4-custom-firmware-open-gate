@@ -94,7 +94,7 @@ static void sort_by_id(struct listing *listing)
     }
 }
 
-static int ensure_directory(const char *path)
+static int ensure_local_directory(const char *path)
 {
     if (mkdir(path, 0700) == 0) return 1;
     struct stat info;
@@ -140,8 +140,8 @@ static const char *stage_module(const char *id, const unsigned char *data, size_
 {
     int size = snprintf(path, 160, PILOT_PORT_STAGE_MODULES_DIR "/%s.so", id);
     if (size <= 0 || size >= 160) return "path";
-    if (!ensure_directory(PILOT_PORT_STAGE_ROOT) ||
-        !ensure_directory(PILOT_PORT_STAGE_MODULES_DIR))
+    if (!ensure_local_directory(PILOT_PORT_STAGE_ROOT) ||
+        !ensure_local_directory(PILOT_PORT_STAGE_MODULES_DIR))
         return "stage_dir";
     int output = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
     if (output < 0) return "stage_open";

@@ -50,20 +50,20 @@
  "sources": {
   "hook.S": "5fcdfe7854c64485c5e44f64c597a4ad634b306d8ebe670efbe4348e193d67b3",
   "pilot.h": "43c4086a83a22403ff9d2e01d0965da9cb0276f2657c1aa8aeeb6cec396bcc20",
-  "pilot_internal.h": "dc56337c4618f530f99bd5f9ee00142927f9cb65fe4c2c987fb4f49839bb8526",
+  "pilot_internal.h": "55319526a85b9164cc684a7c65054d1c8b4d061d1d41748dc7722883b4d00db7",
   "pilot_port.h": "ddf2d8094ded217752fc340dea729bf71ed753d357e12d56324173142329e69b",
   "pilot_entry.c": "4d07bcd6c348572b6e901c564121d6cd7ceac919032ed561a68ed70d56cecf9a",
   "pilot_fsys.c": "79f3d2b7170473f6b40999ae2a3aa19f55e0bb32d74f848d582bc38aff6a8099",
-  "pilot_fuse.c": "6038933edab63af4b47cdac93881f4e2fb347be06f20dbdd6d03a5a35c51fd4c",
+  "pilot_fuse.c": "663b2a3cc97bc77a8f419ba815a58fac0bca8d4492d5233f9cb0a4e209742066",
   "pilot_meta.c": "b4179029a688730d25bc009f40c83cfcb2bbd6de7481bccbc66e1fb45e654f1f",
   "pilot_time.c": "97fc6309c41ed3fce94fba2568ddc0fb076f4f80f4ba4b28bdc2f1fce220abae",
   "pilot_api.c": "03f252e61fd96d12dd130d3b57987afb8563c8e76ebfef3db22280d89fd40686",
   "pilot_memory.c": "048a16ebb6198105216e04659a519d6e2439e85790df8a4bffd2929a01f7e36c",
   "pilot_target.c": "5a10cf289daf53544b7302e041734f76e465da39c488321a858446009b1d3f35",
   "pilot_cp_mem.c": "39254432a6c1f18b610f81b542842d668241461b0f2c155c63275b9a7456bb04",
-  "pilot_module_dir.c": "aea8630de68f172cad3078c68d452e011dd215d7b369d8e22f7abf38ea395528",
+  "pilot_module_dir.c": "5de83d9591deee8cb322271a2d9322eb6e10e4bdb764b66faf7fc3793b3042de",
   "pilot_module_files.c": "64a69452c0fb52cdcc8b0e16e98351c036256cab3114a31517d90f7c5faf2b13",
-  "pilot_modules.c": "e53f050df85d489093ee575a22dc3bc3bf7425953e4aa93fa06d8c9b2a44cea2",
+  "pilot_modules.c": "e6fc43b6d8208aad83b57e6e26ddb6e8a81bde9d1f12a086eb9482a346033dc2",
   "modules/hello/hello.c": "dfb44486ecd599c794ce80a0dc2d4e54f4cfbf0c9383a9251d6c8d722dae8179",
   "modules/probe/probe.c": "3305d3a0a9bfa26d17e326104ad05d2e77732831e0d689c2384802c00053b67b"
  },
@@ -74,8 +74,8 @@
  },
  "loader": {
   "path": "/usr/lib/pilot.so",
-  "bytes": 32896,
-  "sha256": "1f1b903b1de8ad3521f52967099b7846a4ecec31bb30cf871d9cd4b8a96e87d1"
+  "bytes": 33440,
+  "sha256": "eda974dca47579470a2c18f6e2e1e13370fecf65a47957d6e92d24e1d0d39ab5"
  },
  "modules": {
   "hello.so": {
