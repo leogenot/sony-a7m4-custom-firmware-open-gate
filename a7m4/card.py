@@ -15,7 +15,7 @@ import secrets
 from typing import Literal
 
 from .common import ToolError, sha256
-from .module_meta import _KEY, _VALUE, MetaError, ModuleMetadata, read_meta
+from .module_meta import _ID, _KEY, _VALUE, MetaError, ModuleMetadata, read_meta
 
 ModuleId = str
 OptionValue = str                   # config.txt values are text; the module's OptionSpec gives them meaning
@@ -90,7 +90,6 @@ class CardError(ToolError):
 MAX_MODULES = 16
 MAX_MODULE_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_BYTES = 1024
-_ID = re.compile(r"[a-z0-9_-]{1,31}")
 _TOKEN = re.compile(r"[0-9a-f]{16}")
 _RECORD_VALUE = re.compile(r"[\x21-\x7e]{1,127}")  # loader.txt/update.txt: a sha256 or version needs more than _VALUE
 _FUSE = re.compile(r"PILOT_FUSE state=(ARMED|COMPLETE|TRIPPED|RETRY) retry=(\S+) so=[0-9a-f]{16}")
