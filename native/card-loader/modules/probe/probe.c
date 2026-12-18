@@ -31,7 +31,7 @@
 
 PILOT_MODULE_META(PROBE_NAME, PILOT_FEATURE_LOG | PILOT_FEATURE_TIME_UTC | PILOT_FEATURE_MODULE_DIR |
                                   PILOT_FEATURE_MODULE_FILES | PILOT_FEATURE_MEMORY_LIBMPR,
-                  "{\"name\":\"Start-up probe (loader test)\",\"method\":15,\"status\":\"untested\","
+                  "{\"name\":\"Start-up probe (loader test)\",\"method\":null,\"status\":\"untested\","
                   "\"firmware\":\"6.02\",\"options\":[]}");
 
 static long read_counter(const PilotApi *api)

@@ -239,6 +239,7 @@ def test_modules_keep_their_pilot_meta_through_strip(native):
         assert ident.rstrip(b"\0").decode() == name.removesuffix(".so")
         meta = json.loads(raw[64:64 + json_length])
         assert meta["firmware"] == "6.02" and meta["status"] == "untested" and meta["options"] == []
+        assert meta["method"] is None                             # test modules, not an Erlla method
 
 
 # --- Host simulation: the loader on macOS against Fsys shims (tests/native/card_loader_emu.c) ----------------------

@@ -8,7 +8,7 @@
 #include "pilot.h"
 
 PILOT_MODULE_META("hello", PILOT_FEATURE_LOG,
-                  "{\"name\":\"Hello (loader test)\",\"method\":15,\"status\":\"untested\","
+                  "{\"name\":\"Hello (loader test)\",\"method\":null,\"status\":\"untested\","
                   "\"firmware\":\"6.02\",\"options\":[]}");
 
 PilotStatus pilot_module_init(const PilotApi *api)
