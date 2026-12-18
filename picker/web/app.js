@@ -217,7 +217,7 @@ async function save() {
 
 async function stageLoader() {
   showMessage("");
-  const release = [...state.releases].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1); // 0.10 > 0.9
+  const release = state.releases.at(-1); // the bridge lists them oldest first
   if (!(await call("prepare")).ok) return;
   let reply = await call("stage_loader", release, false);
   if (!reply.ok && reply.error.code === "UPDATE_EXISTS") {
