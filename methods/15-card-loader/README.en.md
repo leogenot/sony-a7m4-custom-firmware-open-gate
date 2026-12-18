@@ -72,8 +72,9 @@ pilot/modules/<id>/           the module's own folder: config.txt (options), mod
 - **Adding and removing features.** Put a module file in `pilot/` to turn it on; delete it or move it to `pilot/off/`
   to turn it off. There is no list to edit.
 - **Which card.** The loader claims only a card that has a `pilot/` folder. A card with only `DCIM` is never claimed
-  or written, so a plain card in one slot can't hide the module card in the other. If both cards hold `pilot/`, it
-  takes the lowest drive letter and logs both. (Which letter is slot 1 isn't known on the A7 IV yet.)
+  or written, so a plain card in one slot can't hide the module card in the other. If both cards hold `pilot/` when
+  it first finds one, it takes the lowest drive letter and logs both. (Which letter is slot 1 isn't known on the A7
+  IV yet.)
 - **One module at a time.** A module with a bad name or bad metadata, one built for another loader, one that fails to
   load, or one whose init fails is skipped on its own; the others still load.
 - **Crash guard.** Before a module's code runs, the loader writes `ARMED` to that module's `fuse.log`, and `COMPLETE`
