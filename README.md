@@ -5,7 +5,7 @@ Erlla's custom features for the Sony A7 IV (ILCE-7M4), rebuilt as **card modules
 
 The idea comes from [Pilot](https://github.com/Himpq/Pilot): the camera gets one small start-up loader, flashed once.
 Every feature is a module file in a single folder on the SD card. Add a file to turn a feature on; delete it to turn
-the feature off. A simple feature-picker UI is planned.
+the feature off. The [feature picker](#feature-picker) does this for you.
 
 This repository is a fork of [Erlla/sony-a7m4-custom-firmware](https://github.com/Erlla/sony-a7m4-custom-firmware).
 All of Erlla's methods, tools and documentation are here unchanged; this page, [FEATURES.md](FEATURES.md) and
@@ -15,7 +15,7 @@ All of Erlla's methods, tools and documentation are here unchanged; this page, [
 > **Work in progress. Nothing on this layout has been tested on a camera yet.** There is no download. Don't flash
 > anything from this repository unless you can recover the camera over USB (see [Safety](#safety)).
 
-[Features](FEATURES.md) · [Roadmap](ROADMAP.md) · [Safety](#safety) · [Credits and licences](#credits-and-licences) ·
+[Features](FEATURES.md) · [Roadmap](ROADMAP.md) · [Feature picker](#feature-picker) · [Safety](#safety) · [Credits and licences](#credits-and-licences) ·
 [Older flashed builds](#older-flashed-builds) · [Disclaimer](#disclaimer-and-limitation-of-liability)
 
 ## Status
@@ -25,6 +25,36 @@ All of Erlla's methods, tools and documentation are here unchanged; this page, [
   branch and comes to `main` first ([ROADMAP.md](ROADMAP.md), M1).
 - **Modules:** none ready. [FEATURES.md](FEATURES.md) lists each of Erlla's features and whether it can become a card
   module.
+
+## Feature picker
+
+A small desktop app, for macOS (Apple silicon) and Windows, that sets up the SD card. It reads and writes only the
+card and never talks to the camera. The card layout it follows is in [docs/card-layout.md](docs/card-layout.md).
+
+- **Choose card…** picks the SD card.
+- Each feature under **Ready** has a switch, and a menu when it has options. Off moves the module to `pilot/off/` on
+  the card, so you can switch it back on later. Options go in the module's own `pilot/modules/<id>/config.txt`, never
+  in the camera's settings.
+- **Save to card** writes your changes. They take effect the next time the camera starts from cold.
+- **Put loader update on card** copies the loader's `BODYDATA.DAT` to the card. Put the card in slot 1 and install it
+  from the camera's **Menu → Setup → Version**.
+
+No modules or loader update ship with it yet, so for now it lists the planned features only.
+
+**Download.** Each run of the [Picker workflow](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/actions/workflows/picker.yml)
+keeps `A7IV-Card-Features.dmg` and `A7IV-Card-Features.exe` as artifacts, and a release tag also attaches them to the
+release.
+
+**First open.** Both files are unsigned, so the system warns you the first time:
+
+- **macOS:** open the `.dmg` and drag the app to Applications, then open it. When macOS says it can't verify the app,
+  click **Done**, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to
+  A7IV-Card-Features, then confirm. macOS remembers the choice.
+- **Windows:** when SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
+
+**From a checkout:** `python -m pip install ".[picker]"`, then `python -m picker.app`. Add `--card <folder>` to open
+a card folder directly, or `--modules <folder>` to offer module files you built. `python picker/build.py` (with the
+`picker-build` extra) builds the `.dmg` or `.exe` for the system it runs on.
 
 ## Safety
 
