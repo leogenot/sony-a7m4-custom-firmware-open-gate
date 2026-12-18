@@ -641,3 +641,28 @@ def test_the_c_reader_finds_pilot_meta_in_camera_modules(emu, native, tmp_path):
         assert f"meta id={ident} abi=3 min_loader=1 min_api_size=88" in out and out.strip().endswith("result=ok")
         wrong = subprocess.run([str(emu), "--meta", str(path), "other"], capture_output=True, text=True).stdout
         assert wrong.strip().endswith("result=id_mismatch")
+
+
+@needs_cc
+def test_a_guard_folder_that_cant_be_made_skips_the_module_and_says_why(emu, tmp_path):
+    card = _card(tmp_path)
+    _module(tmp_path, card, "alpha.so", _LOG_INIT)
+    (card / "pilot/state").write_text("a file where the folder goes")
+    assert _run(emu, {"B": card}).returncode == 0
+    assert _results(card)["alpha"] == ("skipped", "reason=fuse_write_failed")
+    assert any(line.startswith("Pilot module_dir mkdir_failed path=B:/pilot/state/alpha ")
+               for line in _boot_lines(card))
+
+
+@needs_cc
+def test_limits_skip_only_the_modules_over_them(emu, tmp_path):
+    card = _card(tmp_path)
+    for n in range(17):
+        _module(tmp_path, card, f"m{n:02d}.so", _LOG_INIT)
+    big = card / "pilot/big.so"
+    big.write_bytes(bytes(2 * 1024 * 1024 + 1))                  # over 2 MiB: skipped before it is read
+    assert _run(emu, {"B": card}).returncode == 0
+    results = _results(card)
+    assert results["big"] == ("skipped", "reason=too_big")       # "big" sorts first and still counts
+    assert [ident for ident, (result, _) in results.items() if result == "loaded"] == [f"m{n:02d}" for n in range(15)]
+    assert results["m15"] == results["m16"] == ("skipped", "reason=too_many")
