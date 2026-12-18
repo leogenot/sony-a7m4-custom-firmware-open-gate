@@ -64,8 +64,8 @@
   "pilot_module_dir.c": "aea8630de68f172cad3078c68d452e011dd215d7b369d8e22f7abf38ea395528",
   "pilot_module_files.c": "64a69452c0fb52cdcc8b0e16e98351c036256cab3114a31517d90f7c5faf2b13",
   "pilot_modules.c": "e53f050df85d489093ee575a22dc3bc3bf7425953e4aa93fa06d8c9b2a44cea2",
-  "modules/hello/hello.c": "4975143a96016e4f3418357ad35b3e53cc5daba9875b7e32a895a6a7754cef51",
-  "modules/probe/probe.c": "883ede212b0c5c36a1152094e179bcceeeedae21f7f81b3b0775970020303a72"
+  "modules/hello/hello.c": "dfb44486ecd599c794ce80a0dc2d4e54f4cfbf0c9383a9251d6c8d722dae8179",
+  "modules/probe/probe.c": "3305d3a0a9bfa26d17e326104ad05d2e77732831e0d689c2384802c00053b67b"
  },
  "island": {
   "bytes": 38,
@@ -81,12 +81,12 @@
   "hello.so": {
    "source": "modules/hello/hello.c",
    "bytes": 2320,
-   "sha256": "f83e358efc57cb40bc657627fc5d5c9715658c3bdb81ff2c0037b896f000af3c"
+   "sha256": "417a935b397fb630ba8b174e882f197fdcd6e3391fb4b3b05c97aa7b09b50e7d"
   },
   "probe.so": {
    "source": "modules/probe/probe.c",
    "bytes": 4312,
-   "sha256": "ab63e6d7eb34c63b6471fe944f85d46cff2fdfb0fdfb9bf33c3355e39aa5709c"
+   "sha256": "9ac6b01ad4e33af349769324bc15c1b07fbc99d578b9811130a974fb63a0620b"
   }
  }
 }
