@@ -1,6 +1,8 @@
 """The picker's Bridge without a window: it serves the page JSON state and maps calls onto CardPicker."""
 import hashlib
 import json
+import sys
+import types
 
 import pytest
 
@@ -83,3 +85,23 @@ def test_a_removed_card_drops_back_to_choose_card(bundle, card, tmp_path):
     card.rename(tmp_path / "gone")
     reply = bridge.prepare()
     assert reply["error"]["code"] == "CARD_CHANGED" and reply["card"] is None
+
+
+class FakeWindow:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def create_file_dialog(self, *args, **kwargs):
+        return self.answer
+
+
+def test_choose_card_says_whether_a_card_was_chosen(bundle, card, monkeypatch):
+    fake = types.ModuleType("webview")    # no window: pywebview isn't needed to test the bridge
+    fake.FileDialog = types.SimpleNamespace(FOLDER=20)
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    bridge = Bridge(bundle)
+    bridge._attach(FakeWindow(None))
+    assert bridge.choose_card()["chosen"] is False
+    bridge._attach(FakeWindow([str(card)]))
+    reply = bridge.choose_card()
+    assert reply["chosen"] is True and reply["card"]["root"] == str(card)
