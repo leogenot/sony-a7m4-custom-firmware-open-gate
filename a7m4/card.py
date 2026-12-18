@@ -92,7 +92,7 @@ MAX_MODULE_BYTES = 2 * 1024 * 1024
 MAX_CONFIG_BYTES = 1024
 _TOKEN = re.compile(r"[0-9a-f]{16}")
 _RECORD_VALUE = re.compile(r"[\x21-\x7e]{1,127}")  # loader.txt/update.txt: a sha256 or version needs more than _VALUE
-_FUSE = re.compile(r"PILOT_FUSE state=(ARMED|COMPLETE|TRIPPED|RETRY) retry=(\S+) so=[0-9a-f]{16}")
+_FUSE = re.compile(r"PILOT_FUSE state=(ARMED|COMPLETE|TRIPPED|RETRY) retry=(-|[0-9a-f]{16}) so=[0-9a-f]{16}")
 _TAIL_BYTES = 16 * 1024     # how much of a log the picker reads: its end, where the latest record is
 _RESULT_CHARS = 200
 

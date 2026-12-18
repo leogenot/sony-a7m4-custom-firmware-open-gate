@@ -193,7 +193,8 @@ def test_quarantine_follows_the_latest_fuse_record(picker, card, records, token,
     FUSE.format("COMPLETE", "-") + "PILOT_FUSE garbage\n",
     FUSE.format("ARMED", "-") + FUSE.format("COMPLETE", "-").rstrip("\n"),   # torn append: the loader skips it
     FUSE.format("COMPLETE", "-") + "\n",                                      # blank latest line
-], ids=["garbage", "torn", "blank"])
+    FUSE.format("COMPLETE", "xyz"),                                           # retry is "-" or 16 hex digits
+], ids=["garbage", "torn", "blank", "bad-retry"])
 def test_unreadable_fuse_record_counts_as_tripped(picker, card, log):
     put(card, "pilot/sample.so", module_bytes())
     put(card, "pilot/state/sample/fuse.log", log)
