@@ -87,7 +87,8 @@ PILOT_FUSE state=ARMED|COMPLETE|TRIPPED|RETRY retry=<token or -> so=<fnv64 of th
   `PilotApi.guard->run(work, ctx)` does the same around later work (threads, callbacks).
 - **At boot**, a module whose latest record is ARMED (the camera died inside a guarded window) gets a **TRIPPED**
   record and is skipped. A module whose latest record is TRIPPED, or unreadable, stays skipped.
-- **Retry.** The picker writes a fresh random token (16 hex digits) to `state/<id>/retry`. At boot, if that token
+- **Retry.** The picker writes a fresh random token to `state/<id>/retry`: exactly 16 lowercase hex digits, no
+  line end. At boot, if that token
   differs from the `retry=` value in the latest record, the loader appends `RETRY retry=<token>` and loads the
   module. A token already recorded does nothing, so one retry can't bypass a later crash.
 - The `so=` hash is for diagnosis only.
@@ -160,7 +161,8 @@ hs10bit=on
 
 ## `loader.txt` and `update.txt`
 
-Both use `config.txt`'s `key=value` form. `loader.txt` describes the loader that ran on the last boot with this card.
+Both use `config.txt`'s `key=value` form, except that a value may be up to 127 printable ASCII characters with no
+spaces, since a sha256 or a version string doesn't fit in 31. `loader.txt` describes the loader that ran on the last boot with this card.
 It doesn't prove what is flashed now.
 
 ```text
@@ -175,6 +177,23 @@ drive=B
 ```
 
 `update.txt` describes only the staged package: `version`, `sha256`, `abi`, `loader_revision`.
+
+## Preparing a card and adding modules (picker)
+
+`CardPicker.prepare()` creates `pilot/` and `pilot/off/` on a fresh card. The loader never creates `pilot/`, so this
+is how a plain card becomes a module card. Preparing a card that already has them changes nothing.
+
+`CardPicker.add_module(source, enabled)` copies a module file to `pilot/<id>.so` (on) or `pilot/off/<id>.so` (off),
+through a temporary file, a replace and a read-back. It refuses:
+
+- a file over 2 MiB, or one without a valid `.pilot.meta`;
+- a file not named `<id>.so` for the id in its metadata;
+- a module known to be incompatible with `loader.txt`. Without `loader.txt` the picker can't tell, so it adds it;
+- turning on a 17th module.
+
+A module already on the card is replaced, and its copy in the other folder is removed, so the module ends up on or
+off as asked. Its `modules/<id>/` and `state/<id>/` stay. Writing modules and staging the loader both need a
+prepared card.
 
 ## Staging the loader update (picker)
 

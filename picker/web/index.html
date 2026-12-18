@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>A7 IV card features</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="win">
+    <header class="top">
+      <div>
+        <div class="h">A7 IV card features</div>
+        <div class="sub" id="card-label">No card chosen</div>
+      </div>
+      <button id="choose" class="btn">Choose card…</button>
+    </header>
+
+    <div id="message" class="message" hidden></div>
+
+    <section class="box" id="loader-box">
+      <div>
+        <b>Loader</b> · <span id="loader-text">no card chosen</span>
+        <div class="sub" id="loader-sub"></div>
+      </div>
+      <button id="stage" class="btn" disabled>Put loader update on card</button>
+    </section>
+
+    <div class="grp">Ready</div>
+    <div id="ready"></div>
+    <div id="ready-empty" class="empty" hidden>No feature modules are on this card or in this picker yet.</div>
+
+    <div class="grp" id="planned-heading">Not available yet</div>
+    <div id="planned"></div>
+
+    <footer class="foot">
+      <span>To return to stock: card out, battery out, power on.</span>
+      <button id="save" class="btn pri" disabled>Save to card</button>
+    </footer>
+  </main>
+
+  <template id="row-template">
+    <div class="row">
+      <button class="tg" role="switch" aria-checked="false"></button>
+      <div class="n"><span class="name"></span><div class="d"></div></div>
+      <span class="badges"></span>
+      <span class="controls"></span>
+    </div>
+  </template>
+  <script src="app.js"></script>
+</body>
+</html>

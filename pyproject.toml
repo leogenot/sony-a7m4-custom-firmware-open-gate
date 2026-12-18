@@ -13,6 +13,8 @@ dependencies = ["pyserial==3.5", "pyelftools==0.32", "cryptography==46.0.3"]
 [project.optional-dependencies]
 test = ["pytest==8.4.2"]
 firmware = ["numpy>=2,<3", "dissect.extfs==3.15", "dissect.util==3.24"]
+picker = ["pywebview==6.2.1"]
+picker-build = ["pywebview==6.2.1", "pyinstaller==6.22.3"]
 
 [project.scripts]
 a7m4 = "a7m4.cli:main"
