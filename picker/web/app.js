@@ -229,8 +229,12 @@ async function stageLoader() {
 
 async function chooseCard() {
   showMessage("");
-  edits.clear();
+  const before = state.card && state.card.root;
   await call("choose_card");
+  if ((state.card && state.card.root) !== before) {
+    edits.clear(); // unsaved edits belong to the old card; Cancel keeps them
+    render();
+  }
 }
 
 window.addEventListener("pywebviewready", async () => {
