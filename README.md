@@ -44,6 +44,10 @@ Everything else in the package is stock 6.02, apart from the checksum lists that
 loader loads nothing, so the camera behaves as stock 6.02. The flashed loader and updater stay installed; only a
 full reflash of stock 6.02 removes them.
 
+**Later flashed pieces.** Steps M1b and M1c will add two more small, generic flashed pieces: a CP (image-processor)
+helper and an encoder helper. Each is installed as its own step, with a restore package ready first, and does nothing
+until a card module asks it to, so a cold start without the card is still stock ([ROADMAP.md](ROADMAP.md)).
+
 **Before you flash, have a working USB recovery path.** The loader sits in the camera's read-only system image and
 can't remove itself. If it breaks start-up, the way back is Erlla's Fastboot route: a Multi-port flashing cable with
 an RP2040-Zero boot bridge, then [SD update recovery](methods/00-sd-recovery/README.en.md) (see
@@ -59,8 +63,30 @@ before you install anything.
   and 5.8K PAL 50p work that Erlla ported, credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **[ArcaneLantern/a7iv-open-gate-test](https://github.com/ArcaneLantern/a7iv-open-gate-test)**: open-gate ideas used
   by the earlier flashed builds.
-- **[Himpq/Pilot](https://github.com/Himpq/Pilot)** (GPLv3): the design of the card loader, and the source of its
-  resident core.
+- **[Himpq/Pilot](https://github.com/Himpq/Pilot)** (GPLv3): the design of the card loader, the source of its
+  resident core, and the image-processor (CP) helper planned for M1b ([ROADMAP.md](ROADMAP.md)).
+- **[Himpq/FireHydrant](https://github.com/Himpq/FireHydrant)** (MIT): Pilot's A6700 firmware research, the
+  reference for the CP helper and for the encoder research behind M1c.
+
+Erlla's work builds on research from these projects, credited in Erlla's
+[acknowledgements](README.en.md#acknowledgements):
+
+| Project | What it contributed |
+|---|---|
+| [YuuLuo/a7c2-camera-tools](https://github.com/YuuLuo/a7c2-camera-tools) | Research and approach for installing without Fastboot. |
+| [DavidBuchanan314/ILCE-7M4-RE](https://github.com/DavidBuchanan314/ILCE-7M4-RE) | Serial boot, the RP2040 bridge, the Fastboot payload and eMMC access. |
+| [QAQLeonard/a7c2-fl23-research](https://github.com/QAQLeonard/a7c2-fl23-research) | FL2 / FL3 parameters and installation research. |
+| [Hearts-Ace/sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | Native colour parameters, grid lifecycle, LUT fitting and synthetic dense-chart research, and support with the training method. |
+| [751K/sony-look-bridge](https://github.com/751K/sony-look-bridge) | Sony Edit RAW-development operators and the Creative Look matrix and gamma, used for the M4 computer model. |
+| [Sumu559/sony-a7m4-tool-mac](https://github.com/Sumu559/sony-a7m4-tool-mac) | The Apple Silicon macOS port of the M4 camera tool. |
+| [nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin) | UI layout and interaction design reference for the LCD colour calibration workbench (method 18). |
+| [DavidBuchanan314/fwtool.py](https://github.com/DavidBuchanan314/fwtool.py/tree/a7iv) and [ma1co/fwtool.py](https://github.com/ma1co/fwtool.py) | Firmware container formats and extraction. |
+| [ma1co/Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE) | Sony camera protocols and firmware research. |
+| [q19032/Sony-firmware-unpacker](https://github.com/q19032/Sony-firmware-unpacker) | Firmware decryption and key derivation research. |
+| [DavidBuchanan314/Sony-ILCE-7M4-Linux](https://github.com/DavidBuchanan314/Sony-ILCE-7M4-Linux) | Platform Linux reference source. |
+
+The full list of sources, their roles and licences is in the [reference register](REFERENCES.md) and the
+[third-party notices](THIRD_PARTY_NOTICES.md).
 
 This repository is licensed under the [GNU GPLv3](LICENSE) (GPL-3.0-only), with earlier MIT material under its
 [historical licence](LICENSE-MIT-LEGACY). See Erlla's

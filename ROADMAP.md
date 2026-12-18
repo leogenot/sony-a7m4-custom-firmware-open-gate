@@ -4,10 +4,22 @@ Where this repository is going: Erlla's A7 IV features as card modules on stock 
 [README](README.md)). Each step is tested on a camera before the next one starts. [FEATURES.md](FEATURES.md) has the
 status of every feature.
 
+| Step | What | Flashes anything? |
+|---|---|---|
+| [M1](#m1-the-loader) | The card loader | Yes: the loader (once) |
+| [First module and picker](#pilot-style-first-module) | 4:2:2 popup module, feature picker | No |
+| [M1b](#m1b-cp-helper) | Image-processor (CP) helper | Yes: the CP helper (once) |
+| [M1c](#m1c-encoder-helper) | Encoder (av-cam) helper | Yes: the encoder helper (once) |
+| [M2](#m2-main-app-only-modules) | Main-app-only modules | No |
+| [M3](#m3-open-gate-module) | Open gate module | No |
+| [M5](#m5-helper-based-modules) | Modules that use the helpers | No |
+
 ## M1: the loader
 
 Bring the card loader to `main`. It is written and tested on a computer, not yet on a camera.
 
+- First the module contract: the module ABI, the card layout and the picker API
+  ([draft #22](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/pull/22)). Then the loader PR.
 - Port the loader from the
   [`card-loader`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/tree/card-loader) branch: the
   start-up hook in `appFw.so`, the resident `pilot.so`, the unlocked updater and the warm-boot marker.
@@ -24,7 +36,53 @@ popup (from method 13). It is the first real module, and it proves a main-app mo
 
 ## Feature picker
 
-A simple screen on the camera to turn modules on and off, so you don't need a computer to add or delete files.
+A simple app for your computer (`.dmg` for macOS, `.exe` for Windows) that shows the modules and copies the ones you
+pick to the card folder, so you don't have to manage the files by hand.
+
+## M1b: CP helper
+
+Port [Pilot](https://github.com/Himpq/Pilot)'s image-processor helper (`targets/a6700/cp/uipc_v4/`, GPLv3) to the
+A7 IV 6.02 CP program (`CPAPP-B.BIN`). It is a small, generic handler flashed once into free space in the CP
+program. On request from a card module it writes patch bytes into the CP's code and makes the CP run the new code;
+by itself it changes nothing. It starts only after the loader has passed its camera test.
+
+- Research found that the A7 IV CP has everything Pilot's helper needs: the same message route and send functions,
+  free space for the handler, and a compatible memory setup. It installs with the normal signed update, with no
+  extra step.
+- Before the first install: a package that restores the stock CP program, and a `cp-check` read-back that confirms
+  the installed helper is what we built.
+- The risk that remains: a bad CP program is recoverable through the Fastboot backup, which includes it, unless it
+  stops the camera from starting far enough to reach the updater.
+
+With the CP helper, these become card modules (M5): methods 08, 16 and 17, and the CP parts of 05, 07 and 10.
+Method 18 too, as its CP side is CP code only, and method 06 (sounds), whose sound store moves to the card.
+
+## M1c: encoder helper
+
+The same idea for the video encoder (`av-cam.bin`): a small, generic helper flashed once that patches the encoder's
+code on request. Pilot has no encoder helper, so this is new work. It starts after M1b has passed its camera test.
+
+- Research found no blocker: the encoder has a message channel the helper can hook and free space for it. Two things
+  must be proven on the camera: the way the helper makes the encoder run new code (the encoder is a 64-bit core, and
+  the CP helper's method doesn't apply), and a safe way back.
+- Before the first install: a package that restores the stock encoder program, a read-back of its flash partition
+  (`nflasha3`), and a confirmed way to recover a camera whose encoder hangs at start-up. Erlla's
+  [Fastboot backup](methods/00-sd-recovery/README.en.md) does not include that partition.
+
+The encoder helper is needed for method 12 (uncropped 4K 60p), the open gate 60p modes (11), and one part of method
+15 (3.5K oversampled HD).
+
+## What flashed helpers mean for "stock"
+
+The loader, the CP helper and the encoder helper are the only flashed pieces. Each is small and generic, and stays
+the same however many modules you use: features live on the card, not in flash.
+
+**Card out, battery out, cold start = stock** still holds: with no card, no module runs, so the helpers stay
+installed but do nothing, and the camera behaves as stock 6.02. A helper's stock restore package, or a full reflash
+of stock 6.02, removes it.
+
+The helpers use the same free space in the CP and encoder programs as Erlla's flashed features, so our card build and
+Erlla's flashed build can't be installed on the same camera.
 
 ## M2: main-app-only modules
 
@@ -38,17 +96,19 @@ The features that only touch the main app ([FEATURES.md](FEATURES.md)):
 
 Open gate 4K 3:2 and 5.7K 3:2 at 24p/25p as a card module, from the module on the
 [`card-loader-open-gate`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/tree/card-loader-open-gate)
-branch. The 60p modes wait for M4.
+branch. The 60p modes need the encoder helper (M1c) and come with M5.
 
-## M4: research: image processor and encoder
+## M5: helper-based modules
 
-Most of Erlla's features change the image processor's program (CP) or the video encoder's (av-cam). Find out whether a
-module loaded from the card can safely run code on them or change them in memory, and how to undo it with a cold start.
+Port the CP and encoder features one at a time, each tested on the camera:
 
-## M5: heavy modules
+- **With the CP helper (M1b):** custom LUTs (08), native 3D LUTs (16), 5.8K oversampled PAL 50p (17), display
+  calibration (18), custom sounds (06), and the CP parts of lens AF (05), aspect ratios (07) and white balance (10).
+- **With the encoder helper too (M1c):** uncropped 4K 60p (12), 3.5K oversampled HD (15), and the open gate 60p modes
+  (11).
 
-If M4 works, port the CP and encoder features one at a time: custom LUTs, aspect ratios, sounds, white balance, lens
-AF, the other open-gate and oversampled modes, 3D LUTs and display calibration.
+What a feature saves moves to its module's folder on the card. FL2/FL3 (03) stays flash-only unless it is rebuilt to
+work from memory, because it writes colour data to the CP's separate NOR flash ([FEATURES.md](FEATURES.md)).
 
 ## Withdrawn build
 
