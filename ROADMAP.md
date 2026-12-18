@@ -51,6 +51,8 @@ by itself it changes nothing. It starts only after the loader has passed its cam
   extra step.
 - Before the first install: a package that restores the stock CP program, and a `cp-check` read-back that confirms
   the installed helper is what we built.
+- The risk that remains: a bad CP program is recoverable through the Fastboot backup, which includes it, unless it
+  stops the camera from starting far enough to reach the updater.
 
 With the CP helper, these become card modules (M5): methods 08, 16 and 17, and the CP parts of 05, 07 and 10.
 Method 18 too, as its CP side is CP code only, and method 06 (sounds), whose sound store moves to the card.
