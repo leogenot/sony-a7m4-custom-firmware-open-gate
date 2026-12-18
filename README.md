@@ -59,7 +59,7 @@ a card folder directly, or `--modules <folder>` to offer module files you built.
 ## Safety
 
 **What gets flashed.** The loader package starts from Sony's official 6.02 `BODYDATA.DAT` and changes only three
-things ([method](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/blob/card-loader/methods/15-card-loader/README.en.md)):
+things ([method](methods/15-card-loader/README.en.md)):
 
 - **A resident loader.** `appFw.so` gains a ~40-byte start-up hook that loads `/usr/lib/pilot.so`; `pilot.so` then
   reads the module files from the card.
