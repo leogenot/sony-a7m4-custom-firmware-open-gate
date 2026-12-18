@@ -14,7 +14,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 #define PILOT_FSYS_OPEN_READ 1
 #define PILOT_FSYS_SEEK_SET 0
@@ -174,15 +173,6 @@ PilotStatus pilot_fuse_read_retry(const char *id, char token[PILOT_TOKEN_CHARS +
     return PILOT_STATUS_OK;
 }
 
-/* Fsys_Stat's status says whether a path resolves (see pilot_module_dir.c). */
-static int ensure_directory(const char *path)
-{
-    struct stat info;
-    if (g_pilot.fsys.stat_path(path, &info) == 0) return 1;
-    (void)g_pilot.fsys.mkdir_path(path);
-    return g_pilot.fsys.stat_path(path, &info) == 0;
-}
-
 PilotStatus pilot_fuse_append(struct pilot_fuse *fuse, enum pilot_fuse_state state)
 {
     if (!fuse || !fuse->id[0] || state < PILOT_FUSE_STATE_ARMED ||
@@ -198,7 +188,7 @@ PilotStatus pilot_fuse_append(struct pilot_fuse *fuse, enum pilot_fuse_state sta
         !state_path(module_dir, sizeof(module_dir), fuse->id, 0) ||
         !state_path(path, sizeof(path), fuse->id, "fuse.log"))
         return PILOT_STATUS_RANGE;
-    if (!ensure_directory(state_dir) || !ensure_directory(module_dir))
+    if (pilot_ensure_directory(state_dir) <= 0 || pilot_ensure_directory(module_dir) <= 0)
         return PILOT_STATUS_IO;
 
     char record[128];

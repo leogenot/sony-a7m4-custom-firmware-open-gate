@@ -138,6 +138,19 @@ static int is_directory(const char *path, struct dir_log_entry *log_entry)
     return -1;
 }
 
+/* One directory level, with the same pf2 handling and failure log as the module data
+ * folders: 1 when `path` resolves (creating it if missing), -1 otherwise. */
+int pilot_ensure_directory(const char *path)
+{
+    if (!path || !g_pilot.fsys.mkdir_path || !g_pilot.fsys.stat_path) return -1;
+    struct dir_log_entry entry = {0};
+    pthread_mutex_lock(&module_dir_lock);
+    int ok = is_directory(path, &entry);
+    pthread_mutex_unlock(&module_dir_lock);
+    emit_dir_log(&entry);
+    return ok;
+}
+
 PilotStatus pilot_get_module_dir_impl(const char *module_name,
                                        char *buffer,
                                        size_t capacity)

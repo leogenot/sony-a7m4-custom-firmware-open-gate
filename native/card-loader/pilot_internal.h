@@ -204,6 +204,7 @@ PilotStatus pilot_cp_mem_patch_async_impl(uint64_t cp_address,
                                           size_t length,
                                           PilotCpMemCallback callback,
                                           void *user_data);
+int pilot_ensure_directory(const char *path);
 PilotStatus pilot_get_module_dir_impl(const char *module_name,
                                       char *buffer,
                                       size_t capacity);
