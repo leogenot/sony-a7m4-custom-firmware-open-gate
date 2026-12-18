@@ -31,6 +31,7 @@ function showMessage(text, isError) {
   box.hidden = !text;
   box.textContent = text || "";
   box.classList.toggle("error", Boolean(isError));
+  box.classList.toggle("ok", !isError);
 }
 
 // Ready features: modules on the card, plus modules this picker can add to it.
@@ -216,7 +217,7 @@ async function save() {
 
 async function stageLoader() {
   showMessage("");
-  const release = state.releases[state.releases.length - 1];
+  const release = [...state.releases].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1); // 0.10 > 0.9
   if (!(await call("prepare")).ok) return;
   let reply = await call("stage_loader", release, false);
   if (!reply.ok && reply.error.code === "UPDATE_EXISTS") {

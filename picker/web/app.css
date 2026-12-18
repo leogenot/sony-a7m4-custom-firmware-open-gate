@@ -55,4 +55,5 @@ input[type=number] { width: 56px; }
 .empty { color: var(--muted-foreground); font-size: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
 .message { border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; font-size: 12px;
   background: var(--warning-surface); color: var(--warning); }
+.message.ok { background: var(--secondary); color: var(--success); border: 1px solid var(--success); }
 .message.error { background: var(--destructive-surface); color: var(--destructive); }
