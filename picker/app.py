@@ -14,11 +14,10 @@ import shutil
 import sys
 import threading
 
-from a7m4.card import CardError, CardPicker, CardView, ReleaseAsset, ReleaseAssets
+from a7m4.card import MAX_MODULE_BYTES, CardError, CardPicker, CardView, ReleaseAsset, ReleaseAssets
 from a7m4.module_meta import MetaError, ModuleMetadata, read_meta
 
 TITLE = "A7 IV card features"
-MAX_BUNDLED_MODULE_BYTES = 2 * 1024 * 1024
 
 
 def bundle_dir() -> Path:
@@ -45,7 +44,7 @@ def load_bundle(folder: Path, modules: Path | None = None, releases: Path | None
 def _bundled_modules(folder: Path) -> dict[str, tuple[Path, ModuleMetadata]]:
     found = {}
     for path in sorted(folder.glob("*.so")) if folder.is_dir() else ():
-        if path.stat().st_size > MAX_BUNDLED_MODULE_BYTES:
+        if path.stat().st_size > MAX_MODULE_BYTES:
             continue
         try:
             meta = read_meta(path.read_bytes())
