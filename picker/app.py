@@ -72,6 +72,7 @@ class Bridge:
     """The page's API (window.pywebview.api). Other attributes stay private: pywebview exposes every public one.
 
     Every call returns the page state: {"ok", "card", "bundled", "releases", "catalog"}, plus "error" when refused.
+    choose_card also says whether a folder was chosen: two cards in one reader mount at the same path.
     """
 
     def __init__(self, bundle: Bundle) -> None:
@@ -91,12 +92,12 @@ class Bridge:
         chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=start)
         with self._lock:
             if not chosen:
-                return self._reply()
+                return {**self._reply(), "chosen": False}
             try:
                 self._open(Path(chosen[0]))
             except CardError as error:
-                return self._reply(error)
-            return self._reply()
+                return {**self._reply(error), "chosen": True}
+            return {**self._reply(), "chosen": True}
 
     def prepare(self) -> dict:
         return self._run(lambda picker: picker.prepare())

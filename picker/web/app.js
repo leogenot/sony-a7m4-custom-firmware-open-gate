@@ -229,10 +229,9 @@ async function stageLoader() {
 
 async function chooseCard() {
   showMessage("");
-  const before = state.card && state.card.root;
-  await call("choose_card");
-  if ((state.card && state.card.root) !== before) {
-    edits.clear(); // unsaved edits belong to the old card; Cancel keeps them
+  const reply = await call("choose_card");
+  if (reply.chosen) {
+    edits.clear(); // unsaved edits belong to the card they were made on, even when a new card has the same path
     render();
   }
 }
