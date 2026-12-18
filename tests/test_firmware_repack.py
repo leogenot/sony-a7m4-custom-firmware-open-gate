@@ -1,0 +1,149 @@
+"""firmware.py's package helpers the card loader builds on: ext_add (a new file in an ext2 image) and repack (one
+package round trip with same-size member edits).
+
+The repack tests need Sony's official 6.02 DAT (not in the repo): set CL_FIRMWARE to the directory holding
+BODYDATA-6.02.DAT, or keep the workspace layout (../sony-a7iv-workspace/firmware). ext_add needs e2fsprogs; set
+CL_DEBUGFS or install Homebrew's.
+"""
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from a7m4.common import ToolError, sha256
+from a7m4.firmware import OFFICIAL_SHA256, PLAIN_SHA256, ext_add, repack
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKSPACE = Path(os.environ.get("CL_WORKSPACE", ROOT.parent / "sony-a7iv-workspace"))
+DEBUGFS = Path(os.environ.get("CL_DEBUGFS", "/opt/homebrew/opt/e2fsprogs/sbin/debugfs"))
+FIRMWARE = Path(os.environ.get("CL_FIRMWARE", WORKSPACE / "firmware"))
+OFFICIAL = FIRMWARE / "BODYDATA-6.02.DAT"
+KEYS = ROOT / "keys/published"
+PRIVATE, PUBLIC = KEYS / "A7M4_updater_private.pem", KEYS / "A7M4_updater_public.pem"
+WARM_BOOT, PART_SUM = "0700_part_image/dev/nflasha5", "0701_part_image_sum/part_image.sum"
+
+needs_e2fsprogs = pytest.mark.skipif(not DEBUGFS.is_file(), reason="e2fsprogs (debugfs, mke2fs) not installed")
+needs_official = pytest.mark.skipif(not OFFICIAL.is_file(), reason=f"Sony's official 6.02 DAT is not at {OFFICIAL}")
+
+
+@pytest.fixture
+def small_ext2(tmp_path):
+    """A 1 MiB ext2 image (1 KiB blocks, like the camera's /usr) holding lib/a.so, lib/b.txt and bin/tool."""
+    tree = tmp_path / "tree"
+    (tree / "lib").mkdir(parents=True)
+    (tree / "bin").mkdir()
+    (tree / "lib/a.so").write_bytes(b"\x7fELF" + bytes(3000))
+    (tree / "lib/b.txt").write_text("stock\n")
+    (tree / "bin/tool").write_bytes(b"#!/bin/sh\n")
+    image = tmp_path / "small.ext2"
+    env = {"PATH": "/usr/bin:/bin", "E2FSPROGS_FAKE_TIME": "1700000000", "SOURCE_DATE_EPOCH": "1700000000"}
+    subprocess.run([str(DEBUGFS.with_name("mke2fs")), "-q", "-t", "ext2", "-b", "1024", "-N", "64",
+                    "-E", "root_owner=0:0", "-U", "00000000-0000-0000-0000-000000000001", "-d", str(tree),
+                    str(image), "1024"], check=True, env=env, capture_output=True)
+    return image.read_bytes()
+
+
+def _read(image, path):
+    import io
+    from dissect.extfs import ExtFS
+    node = ExtFS(io.BytesIO(image)).get(path)
+    return node.inode, node.open().read()
+
+
+@needs_e2fsprogs
+def test_ext_add_writes_a_root_owned_executable_and_keeps_every_other_file(small_ext2, tmp_path):
+    payload = os.urandom(5000)
+    out = ext_add(small_ext2, "lib/new.so", payload, debugfs=DEBUGFS)
+    assert len(out) == len(small_ext2)
+    inode, data = _read(out, "lib/new.so")
+    assert data == payload
+    assert (stat.S_IFMT(inode.i_mode), stat.S_IMODE(inode.i_mode), inode.i_uid, inode.i_gid) == (stat.S_IFREG, 0o755, 0, 0)
+    for path in ("lib/a.so", "lib/b.txt", "bin/tool"):
+        assert _read(out, path)[1] == _read(small_ext2, path)[1]
+    (tmp_path / "out.ext2").write_bytes(out)
+    e2fsck = subprocess.run([str(DEBUGFS.with_name("e2fsck")), "-fn", str(tmp_path / "out.ext2")], capture_output=True)
+    assert e2fsck.returncode == 0, e2fsck.stdout
+
+
+@needs_e2fsprogs
+def test_ext_add_is_reproducible(small_ext2):
+    payload = b"loader" * 1000
+    assert ext_add(small_ext2, "lib/new.so", payload, debugfs=DEBUGFS) == ext_add(small_ext2, "lib/new.so", payload,
+                                                                                   debugfs=DEBUGFS)
+
+
+@needs_e2fsprogs
+@pytest.mark.parametrize("path, code", [("lib/a.so", "EXISTS"), ("nope/new.so", "EXTFS"), ("lib/../x.so", "EXTFS"),
+                                        ("new.so", "EXTFS"), ("lib/b.txt/x", "EXTFS")])
+def test_ext_add_refuses_existing_or_bad_paths(small_ext2, path, code):
+    with pytest.raises(ToolError) as error:
+        ext_add(small_ext2, path, b"x", debugfs=DEBUGFS)
+    assert error.value.code == code
+
+
+@needs_e2fsprogs
+def test_ext_add_refuses_a_file_that_does_not_fit(small_ext2):
+    with pytest.raises(ToolError) as error:
+        ext_add(small_ext2, "lib/big.so", os.urandom(2 << 20), debugfs=DEBUGFS)   # zeros would become holes
+    assert error.value.code == "DEBUGFS"
+
+
+def _wbi3(read):
+    old = read(WARM_BOOT)
+    return {WARM_BOOT: b"WBI3" + old[4:]}
+
+
+def _repack(tmp_path, edit, **overrides):
+    args = dict(expect=(OFFICIAL_SHA256, PLAIN_SHA256), private_key=PRIVATE, public_key=PUBLIC, edit=edit)
+    return repack(overrides.pop("source", OFFICIAL), tmp_path / "out", **(args | overrides))
+
+
+@needs_official
+def test_repack_changes_only_the_edited_members_and_their_manifest(tmp_path):
+    report = _repack(tmp_path, _wbi3)
+    assert set(report["changed_members"]) == {WARM_BOOT, PART_SUM}
+    assert report["warm_boot_marker"] == "WBI3" and report["camera_io"] is False
+    assert report["verify_sd_package"]["passed"] and report["verify_sd_package"]["rsa_signature_verified"]
+    assert report["output_sha256"] == sha256(tmp_path / "out/BODYDATA.DAT")
+    assert not (tmp_path / "out/work/original.bin").exists()
+
+
+def test_repack_refuses_another_source_and_an_existing_output(tmp_path):
+    fake = tmp_path / "fake.DAT"
+    fake.write_bytes(b"not a package")
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3, source=fake)
+    assert error.value.code == "BASELINE"
+    (tmp_path / "out").mkdir()
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3)
+    assert error.value.code == "EXISTS"
+
+
+@needs_official
+def test_repack_refuses_a_public_key_that_is_not_the_signing_key(tmp_path):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    other = tmp_path / "other.pem"
+    other.write_bytes(rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, _wbi3, public_key=other)
+    assert error.value.code == "KEY" and not (tmp_path / "out").exists()
+
+
+@needs_official
+@pytest.mark.parametrize("edit, code", [
+    (lambda read: {WARM_BOOT: read(WARM_BOOT) + b"x"}, "SIZE"),
+    (lambda read: {WARM_BOOT: read(WARM_BOOT)}, "DIFF"),
+    (lambda read: {PART_SUM: read(PART_SUM)}, "TAR"),
+    (lambda read: {"0110_backup/no-such-member": b""}, "TAR"),
+    (lambda read: {"0111_backup_sum/backup.sum": bytes(len(read("0111_backup_sum/backup.sum")))}, "MANIFEST"),
+], ids=["resized", "unchanged", "manifest", "missing", "unmanaged"])
+def test_repack_refuses_edits_it_cannot_carry(tmp_path, edit, code):
+    with pytest.raises(ToolError) as error:
+        _repack(tmp_path, edit)
+    assert error.value.code == code
+    assert not (tmp_path / "out/BODYDATA.DAT").exists()
