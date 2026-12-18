@@ -34,7 +34,8 @@ def card(tmp_path):
 def test_bundle_lists_valid_modules_releases_and_the_catalog(bundle):
     assert list(bundle.modules) == ["sample"]
     assert list(bundle.releases.loaders) == ["0.1"]
-    assert {entry["status"] for entry in bundle.catalog} == {"planned", "needs research", "flash only"}
+    assert {entry["status"] for entry in bundle.catalog} == {"planned", "needs CP helper", "needs encoder helper",
+                                                             "flash only"}
 
 
 def test_state_without_a_card_asks_for_one(bundle):
