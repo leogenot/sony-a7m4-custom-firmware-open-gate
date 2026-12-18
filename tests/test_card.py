@@ -158,7 +158,8 @@ def test_save_options_refuses_values_outside_the_schema(picker, card, values):
 
 
 @pytest.mark.parametrize("config", ["mode=6k\n", "mode=4k\nmode=4k\n", "colour=on\n", "mode 4k\n", "x" * 1100,
-                                    "mode=4k\n\xff"])
+                                    "mode=4k\n\xff"],
+                         ids=["bad-value", "duplicate", "unknown-key", "no-equals", "over-1kib", "not-ascii"])
 def test_invalid_config_txt_shows_the_defaults(picker, card, config):
     put(card, "pilot/sample.so", module_bytes())
     put(card, "pilot/modules/sample/config.txt", config.encode("latin-1"))
@@ -229,7 +230,7 @@ def test_add_module_replaces_an_uppercase_fat_copy(picker, card, tmp_path):
     ("sample.so", module_bytes(abi=4), "INCOMPATIBLE"),
     ("sample.so", module_bytes(needs=1 << 5), "INCOMPATIBLE"),
     ("sample.so", module_bytes() + b"\0" * (2 * 1024 * 1024), "MODULE_TOO_BIG"),
-])
+], ids=["not-elf", "misnamed", "abi-4", "unknown-feature", "over-2mib"])  # bytes ids overflow Windows' environment
 def test_add_module_refuses_bad_or_mismatched_files(picker, card, tmp_path, name, data, code):
     put(card, "pilot/loader.txt", LOADER_TXT)
     source = tmp_path / name

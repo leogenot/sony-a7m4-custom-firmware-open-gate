@@ -45,7 +45,8 @@ def patched(offset, value):
     (patched(META_OFFSET + 28, b"x" * 32), "META_ID"),
     (patched(META_OFFSET + 60, struct.pack("<I", 0x7fffffff)), "META_JSON"),
     (patched(META_OFFSET + 64, b"{{{"), "META_JSON"),
-])
+], ids=["empty", "text", "truncated", "x86-64", "no-section", "magic", "format", "id-chars", "id-unterminated",
+        "json-length", "json-syntax"])
 def test_malformed_files_raise_meta_error(data, code):
     with pytest.raises(MetaError) as caught:
         read_meta(data)
