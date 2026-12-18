@@ -1,0 +1,20 @@
+{
+  "comment": "Features the picker lists before their module exists, and the one-line summary shown for each. A module's own .pilot.meta wins over this file once it is on the card or bundled. Status: planned, needs research, flash only.",
+  "features": [
+    {"id": "popups", "name": "Hide 4:2:2 10-bit playback popup", "method": 13, "summary": "main app only", "status": "planned"},
+    {"id": "media_speed", "name": "Skip card speed check", "method": 14, "summary": "main app only", "status": "planned"},
+    {"id": "battery", "name": "Third-party battery percentage", "method": 4, "summary": "main app only", "status": "planned"},
+    {"id": "open_gate", "name": "Open gate", "method": 11, "summary": "4K 3:2 / 5.7K 3:2, 24/25p", "status": "planned"},
+    {"id": "fl23", "name": "FL2 / FL3 Creative Looks", "method": 3, "summary": "writes the image processor's flash", "status": "flash only"},
+    {"id": "lens_af", "name": "Third-party lens AF filter", "method": 5, "summary": "image processor", "status": "needs research"},
+    {"id": "sounds", "name": "Custom sounds", "method": 6, "summary": "saves imported sounds in the camera", "status": "flash only"},
+    {"id": "aspect", "name": "Custom aspect ratios", "method": 7, "summary": "image processor", "status": "needs research"},
+    {"id": "lut", "name": "Custom LUTs", "method": 8, "summary": "image processor", "status": "needs research"},
+    {"id": "awb", "name": "White balance tuning", "method": 10, "summary": "image processor", "status": "needs research"},
+    {"id": "ff4k60", "name": "Uncropped 4K 60p", "method": 12, "summary": "image processor and encoder", "status": "needs research"},
+    {"id": "os1080", "name": "3.5K oversampled 1080p", "method": 15, "summary": "image processor and encoder", "status": "needs research"},
+    {"id": "lut3d", "name": "Native 3D LUTs", "method": 16, "summary": "image processor", "status": "needs research"},
+    {"id": "pal58k", "name": "5.8K oversampled PAL 50p", "method": 17, "summary": "image processor", "status": "needs research"},
+    {"id": "dcal", "name": "Rear LCD colour calibration", "method": 18, "summary": "image processor", "status": "needs research"}
+  ]
+}
