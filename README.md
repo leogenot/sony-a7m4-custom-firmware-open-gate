@@ -44,6 +44,10 @@ Everything else in the package is stock 6.02, apart from the checksum lists that
 loader loads nothing, so the camera behaves as stock 6.02. The flashed loader and updater stay installed; only a
 full reflash of stock 6.02 removes them.
 
+**Later flashed pieces.** Steps M1b and M1c will add two more small, generic flashed pieces: a CP (image-processor)
+helper and an encoder helper. Each is installed as its own step, with a restore package ready first, and does nothing
+until a card module asks it to, so a cold start without the card is still stock ([ROADMAP.md](ROADMAP.md)).
+
 **Before you flash, have a working USB recovery path.** The loader sits in the camera's read-only system image and
 can't remove itself. If it breaks start-up, the way back is Erlla's Fastboot route: a Multi-port flashing cable with
 an RP2040-Zero boot bridge, then [SD update recovery](methods/00-sd-recovery/README.en.md) (see
