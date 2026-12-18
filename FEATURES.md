@@ -13,8 +13,9 @@ order.
     CP's separate NOR chip.
   - *av-cam:* `av-cam.bin`, the video encoder's program.
   - *Resources:* menu strings and icons. *DmmCfg:* `DmmCfg.bin`, the memory-buffer table.
-- **Saves:** what Erlla's method writes to the camera's own storage while you use it. A card module would keep this
-  on the card instead.
+- **Saves:** what Erlla's method writes to the camera's own storage while you use it. When a feature is ported,
+  everything in this column moves to the module's own folder on the card (`pilot/modules/<id>/`), never the camera's
+  settings, so taking the card out still gives you stock.
 - **Card status:**
   - *planned (main app only):* everything it needs is in the main app, so it can be a card module once the loader
     works (M1, M2).
@@ -22,8 +23,6 @@ order.
     patch the CP's code in memory, so it can be a card module (M5).
   - *needs the encoder helper (M1c):* it changes the encoder's code, which only the planned encoder helper can patch
     from the card.
-  - *needs image-processor research:* it changes the CP, but whether the CP helper covers all of it hasn't been
-    worked out yet.
   - *flash-only unless rebuilt RAM-only:* it depends on data written to the camera's flash, and would have to be
     redesigned to work from memory.
 
@@ -36,10 +35,10 @@ camera.
 
 | # | Feature | Patches | Saves | Card status |
 |---|---|---|---|---|
-| [03](methods/03-fl2-fl3/README.en.md) | FL2 / FL3 Creative Looks (from the FX2) | Main app, CP, FX2 colour data, CP NOR | Colour data on the CP NOR and the settings copies | flash-only unless rebuilt RAM-only |
+| [03](methods/03-fl2-fl3/README.en.md) | FL2 / FL3 Creative Looks (from the FX2) | Main app, CP, FX2 colour data, CP NOR | Colour data on the CP NOR and the settings copies | flash-only unless rebuilt RAM-only: it writes the colour data to the CP's separate NOR flash chip, which stays on the camera |
 | [04](methods/04-third-party-battery/README.en.md) | Third-party batteries: show the percentage, drop the caution | Main app (`appFw.so` only) | Nothing | planned (main app only) |
 | [05](methods/05-third-party-lens-af/README.en.md) | Third-party lens AF capability filter (untested upstream) | CP | Nothing | planned with the CP helper |
-| [06](methods/06-custom-sounds/README.en.md) | Custom shutter and focus sounds | Main app, resources, CP | Imported sounds and their settings | needs image-processor research |
+| [06](methods/06-custom-sounds/README.en.md) | Custom shutter and focus sounds | Main app, resources, CP | Imported sounds and their settings | planned with the CP helper |
 | [07](methods/07-custom-aspect-ratios/README.en.md) | Custom aspect ratios (17:6, 65:24, 5:4, 7:6, 21:9, 2.35:1) | Main app, resources, CP | The chosen ratio (`/setting/custom_aspect_v2.dat`) | planned with the CP helper |
 | [08](methods/08-custom-lut/README.en.md) | Custom LUTs imported from the card | Main app, resources, CP | Imported looks and their settings | planned with the CP helper |
 | [10](methods/10-awb-priority/README.en.md) | White balance tuning (AWB priority values) | CP | Nothing | planned with the CP helper |
