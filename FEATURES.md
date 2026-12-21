@@ -25,6 +25,7 @@ order.
     from the card.
   - *flash-only unless rebuilt RAM-only:* it depends on data written to the camera's flash, and would have to be
     redesigned to work from memory.
+  - *not classified yet:* it doesn't fit the statuses above. Its note says what is unknown.
 
 The CP and encoder helpers are small, generic pieces flashed once, like the loader. They do nothing until a card
 module asks them to patch something ([ROADMAP.md](ROADMAP.md)). Because they use the same free space in the CP and
@@ -50,6 +51,8 @@ camera.
 | [16](methods/16-native-3d-lut/README.en.md) | Sony's native 3D LUTs with your own `.cube` files | Main app, CP (new CP code), DmmCfg | Imported LUTs (`/log/lut`) | planned with the CP helper |
 | [17](methods/17-oversampled-58k-pal50p/README.en.md) | 5.8K oversampled PAL 50p video | Main app, CP (new CP code); encoder and `libmpr.so` stay stock | Per-slot modes | planned with the CP helper |
 | [18](methods/18-display-color-calibration/README.en.md) | Rear LCD colour calibration | Main app (`appFw.so`, `libObj.so`), CP | The calibration (`/setting/dcal.bin`) | planned with the CP helper |
+| [19](methods/19-usb-ssd-recording/README.en.md) | Record photos and video to an external USB-C SSD | Main app (`appFw.so`), resources, two more system libraries (`libInfraMediaCommon.so`, `libInfraMediaDetect.so`), and a new background program started at boot. No CP or encoder changes | On/off and target slot (`/setting/usb_ssd.bin`) | not classified yet: needs research (note on 19) |
+| [20](methods/20-exposure-waveform-v2/README.en.md) | Live exposure waveform, and the level gauge on the histogram screen | Main app (`appFw.so`), resources, CP (new CP code) | Its two on/off choices, in the camera's own settings | planned with the CP helper |
 
 Notes:
 
@@ -64,6 +67,17 @@ Notes:
   code outright (a locking fix and the full-frame proxy routing), so it waits for the encoder helper.
 - **16** and **17** are ported by Erlla from
   [xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions) (Apache-2.0).
+- **19** has no CP or encoder part, but "main app only" doesn't fit either. Three things are unknown:
+  - whether a card module can start and stop the background program that switches the USB-C port to host mode. Erlla
+    starts it from a flashed start-up script.
+  - whether the two media libraries can be patched in memory, and early enough. One of Erlla's hooks runs when card
+    detection starts, which is before a module can be read from the card.
+  - how it works alongside the module card. The SSD takes the place of one card slot, so the module card would have to
+    be in the other one.
+- **20** is ported by Erlla from
+  [Hearts-Ace/sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware). The waveform needs
+  the CP. The level gauge switch changes only the main app and its
+  menu strings, so it could come earlier as its own module.
 
 ## Tools, not features
 
