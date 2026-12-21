@@ -592,3 +592,169 @@ def test_display_color_calibration_method18_and_619_fixes(tmp_path: Path):
         assert "nolan2628/ZVE10-Plugin" in (ROOT / doc_rel).read_text("utf-8"), doc_rel
 
 
+def test_k60_copy1_zero_sp_delta_fix_and_method19_usb_ssd(tmp_path: Path):
+    # 1. Verify CP zero-SP-delta k60_full_format_copy_1 fix (restores 4K FF 0x5002 N1WO binding)
+    hooks_s = (OG_DIR / "hs58k_pipeline_hooks.S").read_text("utf-8")
+    assert ".equ K60_COPY1_SAVE_VA, 0x015667e0" in hooks_s
+    assert "fmt_copy k60_full_format_copy_1" not in hooks_s
+    c1_start = hooks_s.index("k60_full_format_copy_1:")
+    c1_end = hooks_s.index(".size k60_full_format_copy_1", c1_start)
+    c1_body = hooks_s[c1_start:c1_end]
+    assert "push" not in c1_body and "pop" not in c1_body
+    assert "blx r12" in c1_body and "0x00ba5bff" in c1_body
+
+    dcal_cp_src = (ROOT / "native/display-color-calibration/dcal_cp.c").read_text("utf-8")
+    assert "0x015667E0u - DCAL_STATE_ADDR" in dcal_cp_src
+
+    og_manifest = json.loads((OG_DIR / "reference-layout.json").read_text("utf-8"))
+    c1_fix = og_manifest["cp"]["cp_ext_vfx_mlut_and_58k"]["k60_copy1_zero_sp_delta_fix"]
+    assert c1_fix["hook_va"] == "0x007d50fa"
+    assert c1_fix["save_slot_va"] == "0x015667e0"
+
+    # 2. Verify Method 19 (External USB-C SSD Recording) files, manifest, builders & UXC roundtrip
+    usb_dir = ROOT / "native" / "usb-ssd-recording"
+    layout = json.loads((usb_dir / "reference-layout.json").read_text("utf-8"))
+    assert layout["verification"]["on_camera_verified"] is True
+    assert layout["stage1c_ap_menu"]["zero_custom_osd_or_popup"] is True
+    assert layout["stage1c_ap_menu"]["uxc_strings"]["count"] == 35
+    assert layout["stage1c_ap_menu"]["uxc_strings"]["usb_ssd_count"] == 27
+    assert layout["stage1c_ap_menu"]["uxc_strings"]["waveform_level_count"] == 8
+    assert layout["stage1c_ap_menu"]["setup_usb_group"]["preserved_stock_usb_power_supply"]["stock_opts_va"] == "0x03ff9070"
+
+    required_files = [
+        layout["protocol"]["header"],
+        layout["stage1a_daemon"]["source"],
+        layout["stage1a_daemon"]["builder"],
+        layout["stage1b_media_proxy"]["builder"],
+        layout["stage1b_media_proxy"]["libInfraMediaCommon"]["source"],
+        layout["stage1b_media_proxy"]["libInfraMediaDetect"]["source"],
+        *layout["stage1c_ap_menu"]["sources"],
+        layout["stage1c_ap_menu"]["builder"],
+        "native/usb-ssd-recording/README.md",
+        "methods/19-usb-ssd-recording/README.md",
+        "methods/19-usb-ssd-recording/README.en.md",
+        "methods/19-usb-ssd-recording/images/setup-usb-ssd-menu.jpg",
+    ]
+    for rel in required_files:
+        assert (ROOT / rel).exists(), f"Missing Method 19 file: {rel}"
+
+    for builder in ("build_usb_ssd_daemon.py", "build_usb_ssd_media.py", "build_usb_ssd_ap_uxc.py"):
+        py_compile.compile(str(usb_dir / builder), doraise=True)
+
+    # Round-trip test of Method 19 shared UXC extension (27 strings 0x0204E8A5..0x0204E8BF after 0x0204E8A4)
+    og_uxc_mod = _load_module("build_og_uxc_m19", OG_DIR / "build_og_uxc.py")
+    usb_ap_mod = _load_module("build_usb_ssd_ap_uxc", usb_dir / "build_usb_ssd_ap_uxc.py")
+    base_common = _make_synthetic_common_uxc(count=10, first_rid=0x0204E886)
+    _, after_og = og_uxc_mod.extend_shared_uxc(base_common, "string_simplifiedchinese.uxc")
+    after_usb_sc = usb_ap_mod.extend_usb_uxc_bank(after_og, "string_simplifiedchinese.uxc")
+    parsed_sc = usb_ap_mod.parse_uxc(after_usb_sc)
+    assert parsed_sc[0x0204E8A4] == "清除已保存的屏幕校色并恢复原厂色彩。"
+    assert parsed_sc[0x0204E8A5] == "USB硬盘外录"
+    assert parsed_sc[0x0204E8AC] == "USB硬盘名称"
+    assert parsed_sc[0x0204E8B3] == "USB硬盘接管插槽"
+    assert parsed_sc[0x0204E8B9] == "USB连接速率"
+    assert parsed_sc[0x0204E8BB] == "${v1}"
+    assert parsed_sc[0x0204E8BD] == "10 Gbps"
+    assert parsed_sc[0x0204E8BF] == "480 Mbps"
+
+    _, after_og_en = og_uxc_mod.extend_shared_uxc(base_common, "string_english.uxc")
+    after_usb_en = usb_ap_mod.extend_usb_uxc_bank(after_og_en, "string_english.uxc")
+    parsed_en = usb_ap_mod.parse_uxc(after_usb_en)
+    assert parsed_en[0x0204E8A5] == "USB SSD Recording"
+    assert parsed_en[0x0204E8B3] == "USB SSD Target Slot"
+    assert parsed_en[0x0204E8AC] == "USB SSD Name"
+    assert parsed_en[0x0204E8B9] == "USB Link Speed"
+
+    in_uxc = tmp_path / "uxc_in"
+    out_uxc = tmp_path / "uxc_out"
+    in_uxc.mkdir()
+    (in_uxc / "string_english.uxc").write_bytes(after_og_en)
+    (in_uxc / "string_simplifiedchinese.uxc").write_bytes(after_og)
+    rep_path = tmp_path / "usb_uxc_report.json"
+    assert usb_ap_mod.main(["--input-uxc-dir", str(in_uxc), "--output-uxc-dir", str(out_uxc), "--report", str(rep_path)]) == 0
+    rep = json.loads(rep_path.read_text("utf-8"))
+    assert rep["shared_uxc_count"] == 2
+
+
+def test_autoreview_cl_fix_method20_waveform_v2_and_sharpness7():
+    # 1. Auto Review Custom Creative Look CP fix (6.39)
+    og_manifest = json.loads((OG_DIR / "reference-layout.json").read_text("utf-8"))
+    ar_fix = og_manifest["cp"]["cp_ext_vfx_mlut_and_58k"]["autoreview_custom_cl_fix"]
+    assert set(ar_fix["hooks"].keys()) == {"0x0079d918", "0x0022325c"}
+    for rel in ar_fix["sources"]:
+        assert (ROOT / rel).exists(), f"Missing AutoReview CL source: {rel}"
+    ar_c = (OG_DIR / "autoreview_cl.c").read_text("utf-8")
+    ar_s = (OG_DIR / "autoreview_cl_hooks.S").read_text("utf-8")
+    assert "0x00119805" in ar_s or "0x00119805" in ar_c
+    assert "0x0011c4cd" in ar_c.lower() and "0x00ba55c1" in ar_s.lower()
+    assert og_manifest["cp"]["rw_shadow_pool"]["wfm2_state"] == "0x001178c0..0x00117eb4"
+
+    # 2. Method 20: Real-Time Exposure Waveform V2 & Histogram Level Overlay (Hearts-Ace port)
+    wfm_dir = ROOT / "native" / "exposure-waveform-v2"
+    wfm_layout = json.loads((wfm_dir / "reference-layout.json").read_text("utf-8"))
+    assert wfm_layout["verification"]["on_camera_verified"] is True
+    assert wfm_layout["upstream_attribution"]["project"] == "Hearts-Ace/sony-a7r5-custom-firmware"
+    assert len(wfm_layout["protocol"]["aspect_ratios"]) == 10
+    assert wfm_layout["ap"]["playback_histogram_preserved"]["geom_indices"] == [5, 6, 7, 8]
+    assert set(wfm_layout["cp"]["hooks"].keys()) == {
+        "0x002b402a", "0x00aa8a96", "0x0062bca2", "0x001a8ce6", "0x00425efa"
+    }
+    assert set(wfm_layout["ap"]["branch_hooks"].keys()) == {
+        "0x035c1490", "0x018856fc", "0x018857d4", "0x0218538c", "0x02195fe4"
+    }
+    for rel in (
+        wfm_layout["protocol"]["header"],
+        *wfm_layout["cp"]["sources"],
+        *wfm_layout["ap"]["sources"],
+        "native/exposure-waveform-v2/README.md",
+        "methods/20-exposure-waveform-v2/README.md",
+        "methods/20-exposure-waveform-v2/README.en.md",
+        "methods/20-exposure-waveform-v2/images/waveform-v2-level-overlay.jpg",
+    ):
+        assert (ROOT / rel).exists(), f"Missing Method 20 file: {rel}"
+
+    # Verify 35-string UXC extension (including Method 20 sc/tc/ja/en strings 0x0204E8C0..0x0204E8C7)
+    og_uxc_mod = _load_module("build_og_uxc_m20", OG_DIR / "build_og_uxc.py")
+    usb_ap_mod = _load_module("build_usb_ssd_ap_uxc_m20", ROOT / "native/usb-ssd-recording/build_usb_ssd_ap_uxc.py")
+    base_common = _make_synthetic_common_uxc(count=10, first_rid=0x0204E886)
+    for fname, exp_wfm, exp_lvl in (
+        ("string_simplifiedchinese.uxc", "波形图显示", "直方图水平线"),
+        ("string_traditionalchinese.uxc", "波形圖顯示", "直方圖水平線"),
+        ("string_japanese.uxc", "波形モニター表示", "ヒストグラム水準器"),
+        ("string_english.uxc", "Waveform Display", "Level on Histogram"),
+    ):
+        _, after_og = og_uxc_mod.extend_shared_uxc(base_common, fname)
+        after_all = usb_ap_mod.extend_usb_uxc_bank(after_og, fname)
+        parsed = usb_ap_mod.parse_uxc(after_all)
+        assert parsed[0x0204E8C0] == exp_wfm
+        assert parsed[0x0204E8C4] == exp_lvl
+        assert 0x0204E8C7 in parsed
+
+    # Verify attribution & docs links
+    for doc_rel in (
+        "README.md",
+        "README.en.md",
+        "REFERENCES.md",
+        "THIRD_PARTY_NOTICES.md",
+        "methods/20-exposure-waveform-v2/README.md",
+        "methods/20-exposure-waveform-v2/README.en.md",
+    ):
+        assert "Hearts-Ace/sony-a7r5-custom-firmware" in (ROOT / doc_rel).read_text("utf-8"), doc_rel
+
+    # 3. Verify 2026-12-19 13-mode sharpness benchmark images replaced old 2026-12-11 set
+    img_dir = ROOT / "methods/12-uncropped-4k60-ff/images"
+    for expected in (
+        "sharpness-mtf-psd.png",
+        "sharpness-ranking.png",
+        "sharpness-tiny-text.png",
+        "sharpness-barcode.png",
+        "sharpness-datamatrix.png",
+        "sharpness-red-text.png",
+    ):
+        assert (img_dir / expected).exists(), f"Missing sharpness chart: {expected}"
+    for retired in ("sharpness-noise-esf.png", "sharpness-footnote.png"):
+        assert not (img_dir / retired).exists(), f"Stale sharpness chart still present: {retired}"
+
+
+
+
