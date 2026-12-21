@@ -58,7 +58,7 @@ before you install anything.
 
 - **[Erlla/sony-a7m4-custom-firmware](https://github.com/Erlla/sony-a7m4-custom-firmware)** (GPLv3): the base of this
   repository and the source of every feature. Erlla's own README is here as [README.en.md](README.en.md) (English) and
-  [upstream in Chinese](https://github.com/Erlla/sony-a7m4-custom-firmware/blob/3e2062552335008e71ebcadb8c8aa4181804f6c5/README.md).
+  [upstream in Chinese](https://github.com/Erlla/sony-a7m4-custom-firmware/blob/f7063e66385cbb009634718fa18629b36ac31c66/README.md).
 - **[xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions)** (Apache-2.0): the 3D LUT
   and 5.8K PAL 50p work that Erlla ported, credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **[ArcaneLantern/a7iv-open-gate-test](https://github.com/ArcaneLantern/a7iv-open-gate-test)**: open-gate ideas used
@@ -76,7 +76,7 @@ Erlla's work builds on research from these projects, credited in Erlla's
 | [YuuLuo/a7c2-camera-tools](https://github.com/YuuLuo/a7c2-camera-tools) | Research and approach for installing without Fastboot. |
 | [DavidBuchanan314/ILCE-7M4-RE](https://github.com/DavidBuchanan314/ILCE-7M4-RE) | Serial boot, the RP2040 bridge, the Fastboot payload and eMMC access. |
 | [QAQLeonard/a7c2-fl23-research](https://github.com/QAQLeonard/a7c2-fl23-research) | FL2 / FL3 parameters and installation research. |
-| [Hearts-Ace/sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | Native colour parameters, grid lifecycle, LUT fitting and synthetic dense-chart research, and support with the training method. |
+| [Hearts-Ace/sony-a7r5-custom-firmware](https://github.com/Hearts-Ace/sony-a7r5-custom-firmware) | Native colour parameters, grid lifecycle, LUT fitting and synthetic dense-chart research, support with the training method, and the original exposure waveform V2 and histogram level overlay that Erlla ported (method 20). |
 | [751K/sony-look-bridge](https://github.com/751K/sony-look-bridge) | Sony Edit RAW-development operators and the Creative Look matrix and gamma, used for the M4 computer model. |
 | [Sumu559/sony-a7m4-tool-mac](https://github.com/Sumu559/sony-a7m4-tool-mac) | The Apple Silicon macOS port of the M4 camera tool. |
 | [nolan2628/ZVE10-Plugin](https://github.com/nolan2628/ZVE10-Plugin) | UI layout and interaction design reference for the LCD colour calibration workbench (method 18). |
