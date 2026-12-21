@@ -55,8 +55,8 @@ by itself it changes nothing. It starts only after the loader has passed its cam
   stops the camera from starting far enough to reach the updater.
 
 With the CP helper, these become card modules (M5): methods 08, 16 and 17, and the CP parts of 05, 07 and 10.
-Method 18 too, as its CP side is CP code only, method 06 (sounds), whose sound store moves to the card, and method 20
-(exposure waveform).
+Method 18 too, as its CP side is CP code only, once card modules can also patch `libObj.so`; method 06 (sounds), whose
+sound store moves to the card; and method 20 (exposure waveform).
 
 ## M1c: encoder helper
 

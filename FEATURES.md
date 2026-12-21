@@ -67,6 +67,8 @@ Notes:
   code outright (a locking fix and the full-frame proxy routing), so it waits for the encoder helper.
 - **16** and **17** are ported by Erlla from
   [xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions) (Apache-2.0).
+- **18** also patches `libObj.so`, for its on-screen calibration panel. Card modules can only patch `appFw.so` and
+  `libmpr.so` so far, so that library has to be added to the module contract first.
 - **19** has no CP or encoder part, but "main app only" doesn't fit either. Three things are unknown:
   - whether a card module can start and stop the background program that switches the USB-C port to host mode. Erlla
     starts it from a flashed start-up script.
