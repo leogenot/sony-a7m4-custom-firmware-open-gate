@@ -55,7 +55,8 @@ by itself it changes nothing. It starts only after the loader has passed its cam
   stops the camera from starting far enough to reach the updater.
 
 With the CP helper, these become card modules (M5): methods 08, 16 and 17, and the CP parts of 05, 07 and 10.
-Method 18 too, as its CP side is CP code only, and method 06 (sounds), whose sound store moves to the card.
+Method 18 too, as its CP side is CP code only, method 06 (sounds), whose sound store moves to the card, and method 20
+(exposure waveform).
 
 ## M1c: encoder helper
 
@@ -103,12 +104,19 @@ branch. The 60p modes need the encoder helper (M1c) and come with M5.
 Port the CP and encoder features one at a time, each tested on the camera:
 
 - **With the CP helper (M1b):** custom LUTs (08), native 3D LUTs (16), 5.8K oversampled PAL 50p (17), display
-  calibration (18), custom sounds (06), and the CP parts of lens AF (05), aspect ratios (07) and white balance (10).
+  calibration (18), custom sounds (06), the exposure waveform (20), and the CP parts of lens AF (05), aspect ratios (07)
+  and white balance (10).
 - **With the encoder helper too (M1c):** uncropped 4K 60p (12), 3.5K oversampled HD (15), and the open gate 60p modes
   (11).
 
 What a feature saves moves to its module's folder on the card. FL2/FL3 (03) stays flash-only unless it is rebuilt to
 work from memory, because it writes colour data to the CP's separate NOR flash ([FEATURES.md](FEATURES.md)).
+
+## Not placed yet
+
+**USB-C SSD recording (19)** changes no CP or encoder code, but it needs a background program running from boot and
+patches to two system libraries that card modules can't reach today. It needs research before it gets a step
+([FEATURES.md](FEATURES.md), note on 19).
 
 ## Withdrawn build
 
