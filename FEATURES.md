@@ -44,7 +44,7 @@ camera.
 | [08](methods/08-custom-lut/README.en.md) | Custom LUTs imported from the card | Main app, resources, CP | Imported looks and their settings | planned with the CP helper |
 | [10](methods/10-awb-priority/README.en.md) | White balance tuning (AWB priority values) | CP | Nothing | planned with the CP helper |
 | [11](methods/11-open-gate/README.en.md) | Open gate: 3:2 full-sensor video | Erlla: main app, CP, av-cam, DmmCfg. The flashed betas: `appFw.so`, DmmCfg and strings only | Per-slot modes (`/setting/og_mr_slots.dat`) | open gate 4K/5.7K 24/25p: planned (M3). 3.5K 60p and the other 60p modes: needs the encoder helper (M1c) |
-| [12](methods/12-uncropped-4k60-ff/README.en.md) | Uncropped full-frame 4K 60p / 50p | Main app, CP, av-cam | Per-slot modes | needs the encoder helper (M1c) |
+| [12](methods/12-uncropped-4k60-ff/README.en.md) | Uncropped full-frame 4K 60p / 50p | Main app, `libInfraAvbbc.so`, CP, av-cam | Per-slot modes | needs the encoder helper (M1c) |
 | [13](methods/13-suppress-ntsc-pal-popup/README.en.md) | Suppress the NTSC/PAL start-up popup and the XAVC HS 4:2:2 10-bit playback popup | Main app (`appFw.so` only) | Nothing | planned (main app only) |
 | [14](methods/14-bypass-media-speed-check/README.en.md) | Skip the card speed-class check for movies | Main app (`libmpr.so`, optionally `appFw.so`) | Nothing | planned (main app only) |
 | [15](methods/15-oversampled-35k-1080p/README.en.md) | 3.5K oversampled full-frame 1080p | Main app, CP, av-cam (same pipeline as 11 and 12) | Per-slot modes | planned: CP helper + encoder tables; one part needs the encoder helper |
@@ -64,7 +64,8 @@ Notes:
   branch. Erlla's current method also changes the CP and the encoder, for the 3.5K 60p mode and the hot-pixel fix.
 - **12** and **15:** most of 15's encoder changes are table data a card module can write to memory, as the open gate
   module already does; one part (choosing the right encoder table row) needs encoder code. 12 changes the encoder's
-  code outright (a locking fix and the full-frame proxy routing), so it waits for the encoder helper.
+  code outright (a locking fix and the full-frame proxy routing), so it waits for the encoder helper. 12 also patches
+  `libInfraAvbbc.so`, which card modules can't reach yet (see 18).
 - **16** and **17** are ported by Erlla from
   [xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions) (Apache-2.0).
 - **18** also patches `libObj.so`, for its on-screen calibration panel. Card modules can only patch `appFw.so` and

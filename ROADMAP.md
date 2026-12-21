@@ -71,7 +71,7 @@ code on request. Pilot has no encoder helper, so this is new work. It starts aft
   [Fastboot backup](methods/00-sd-recovery/README.en.md) does not include that partition.
 
 The encoder helper is needed for method 12 (uncropped 4K 60p), the open gate 60p modes (11), and one part of method
-15 (3.5K oversampled HD).
+15 (3.5K oversampled HD). Method 12 also needs card modules to be able to patch `libInfraAvbbc.so`.
 
 ## What flashed helpers mean for "stock"
 
