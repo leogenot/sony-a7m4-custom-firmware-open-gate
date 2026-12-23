@@ -28,7 +28,8 @@
 
 struct candidate {
     char id[PILOT_META_ID_CAPACITY];   /* "" when the name is not <id>.so */
-    char name[64];                     /* as listed; FAT may report upper case */
+    char name[64];                     /* as listed (FAT may report upper case); a longer
+                                          name keeps its first 63 bytes, for the log */
     uint64_t size;
 };
 
@@ -75,7 +76,7 @@ static int collect(const struct pilot_dir_entry *entry, void *opaque)
         return 0;
     }
     struct candidate *item = &listing->items[listing->count++];
-    memcpy(item->name, entry->name, sizeof(item->name));
+    snprintf(item->name, sizeof(item->name), "%s", entry->name);
     item->size = entry->size;
     if (!module_id(entry->name, item->id)) item->id[0] = '\0';
     return 0;

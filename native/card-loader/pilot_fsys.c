@@ -339,18 +339,12 @@ PilotStatus pilot_fsys_list(const struct pilot_fsys_api *api,
             result = PILOT_STATUS_IO;
             break;
         }
-        size_t length = 0;
-        while ((const unsigned char *)name + length < end && name[length] &&
-               length < sizeof(((struct pilot_dir_entry *)0)->name))
-            ++length;
+        const char *nul = memchr(name, '\0', (size_t)(end - (const unsigned char *)name));
         int directory = fileinfo[PILOT_PORT_FILEINFO_ATTRIBUTE] &
                         PILOT_PORT_FILEINFO_DIRECTORY;
-        if (!directory && length &&
-            length < sizeof(((struct pilot_dir_entry *)0)->name) &&
-            (const unsigned char *)name + length < end && !name[length]) {
+        if (!directory && nul && nul != name) {
             struct pilot_dir_entry entry;
-            memcpy(entry.name, name, length);
-            entry.name[length] = '\0';
+            entry.name = name;
             memcpy(&entry.size, fileinfo + PILOT_PORT_FILEINFO_SIZE,
                    sizeof(entry.size));
             if (visit(&entry, context)) break;

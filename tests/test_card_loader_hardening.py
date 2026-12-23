@@ -352,7 +352,6 @@ def test_a_card_swapped_mid_boot_for_a_plain_card_is_never_written(emu, tmp_path
 # ---- 3: hostile files -------------------------------------------------------------------------------------------------
 
 @needs_cc
-@pytest.mark.xfail(strict=True, reason="defect: names of 64 bytes or more are dropped without a log line")
 def test_odd_long_and_non_ascii_file_names_are_skipped_out_loud(emu, tmp_path):
     card = _probe_card(tmp_path, ("ok",))
     names = ["é.so", "日本語.so", "has space.so", ".so", "a.so.so", "dot.in.name.so", "x" * 31 + ".so",
