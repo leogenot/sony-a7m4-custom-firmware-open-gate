@@ -1,11 +1,40 @@
 # Builds the card feature picker, unsigned: a .dmg on macOS (Apple silicon) and an .exe on Windows.
 # Every run keeps both as artifacts; a pushed release tag also attaches them to that GitHub release.
+#
+# The paths filters below scope the picker build to its own sources, tests, and the a7m4
+# modules it imports (card.py -> common.py + module_meta.py), so a PR or main push that only
+# touches unrelated code (the native card loader, docs, other a7m4 modules) does not spend a
+# macOS runner on a .dmg it can't change. Release tags ignore paths filters (GitHub does not
+# evaluate them for tag pushes), so a beta-*/alpha-*/picker-* tag always builds and attaches
+# both artifacts. Keep this list in sync with picker/'s import closure when it grows a new
+# dependency. This file is deliberately NOT in the list: edit it via a workflow_dispatch run
+# to test a change, since a self-trigger here would rebuild on every workflow edit.
 name: Picker
 
 on:
   pull_request:
+    paths:
+      - picker/**
+      - a7m4/card.py
+      - a7m4/common.py
+      - a7m4/module_meta.py
+      - pyproject.toml
+      - tests/test_card.py
+      - tests/test_module_meta.py
+      - tests/test_picker_app.py
+      - tests/card_modules.py
   push:
     branches: [main]
+    paths:
+      - picker/**
+      - a7m4/card.py
+      - a7m4/common.py
+      - a7m4/module_meta.py
+      - pyproject.toml
+      - tests/test_card.py
+      - tests/test_module_meta.py
+      - tests/test_picker_app.py
+      - tests/card_modules.py
     tags: ["beta-*", "alpha-*", "picker-*"]
   workflow_dispatch:
 
