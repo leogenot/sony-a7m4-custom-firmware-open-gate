@@ -917,8 +917,7 @@ def _boot(emu, card, crash, **env):
 
 
 @needs_cc
-@pytest.mark.parametrize("mode", ["before", pytest.param("torn", marks=pytest.mark.xfail(
-    strict=True, reason="defect: a torn last record forgets the recorded retry token")), "after"])
+@pytest.mark.parametrize("mode", ["before", "torn", "after"])
 def test_a_used_retry_token_never_buys_another_crash_whatever_the_power_cut(emu, tmp_path, mode):
     template = _flaky_card(tmp_path, "template")
     assert _boot(emu, template, True) == 7                              # crash 1: ARMED
