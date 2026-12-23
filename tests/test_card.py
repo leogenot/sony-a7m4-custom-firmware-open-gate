@@ -137,6 +137,27 @@ def test_set_enabled_refuses_incompatible_unknown_and_too_many(picker, card):
     assert picker.set_enabled("sample", True).modules[-1].enabled
 
 
+def test_turning_on_refuses_more_than_8_mib_in_total(picker, card, tmp_path):
+    two_mib = 2 * 1024 * 1024
+    for name in ("a", "b", "c"):
+        put(card, f"pilot/{name}.so", b"\0" * two_mib)  # the loader counts a module's bytes before reading its meta
+    put(card, "pilot/huge.so", b"\0" * (two_mib + 1))   # over 2 MiB: skipped before it counts towards the total
+    put(card, "pilot/off/sample.so", module_bytes())
+    assert picker.set_enabled("sample", True)
+    source = tmp_path / "d.so"
+    source.write_bytes(module_bytes(id="d").ljust(two_mib, b"\0"))
+    with pytest.raises(CardError) as caught:
+        picker.add_module(source, enabled=True)
+    assert caught.value.code == "TOO_BIG_IN_TOTAL"
+    picker.add_module(source, enabled=False)
+    with pytest.raises(CardError) as caught:
+        picker.set_enabled("d", True)
+    assert caught.value.code == "TOO_BIG_IN_TOTAL"
+    picker.set_enabled("sample", False)
+    assert picker.set_enabled("d", True)                    # exactly 8 MiB fits
+    assert picker.add_module(source, enabled=True)          # replacing d doesn't count its old copy
+
+
 def test_save_options_writes_config_txt_in_schema_order(picker, card):
     put(card, "pilot/sample.so", module_bytes())
     view = picker.save_options("sample", {"delay": "7", "mode": "4k"})

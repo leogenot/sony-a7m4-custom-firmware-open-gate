@@ -189,7 +189,8 @@ through a temporary file, a replace and a read-back. It refuses:
 - a file over 2 MiB, or one without a valid `.pilot.meta`;
 - a file not named `<id>.so` for the id in its metadata;
 - a module known to be incompatible with `loader.txt`. Without `loader.txt` the picker can't tell, so it adds it;
-- turning on a 17th module.
+- turning on a 17th module, or one that takes the modules in `pilot/` over 8 MiB in total. `set_enabled` refuses
+  both too.
 
 A module already on the card is replaced, and its copy in the other folder is removed, so the module ends up on or
 off as asked. Its `modules/<id>/` and `state/<id>/` stay. Writing modules and staging the loader both need a

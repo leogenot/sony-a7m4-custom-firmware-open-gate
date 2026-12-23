@@ -89,6 +89,7 @@ class CardError(ToolError):
 # Loader limits and file rules from docs/card-layout.md.
 MAX_MODULES = 16
 MAX_MODULE_BYTES = 2 * 1024 * 1024
+MAX_TOTAL_BYTES = 8 * 1024 * 1024
 MAX_CONFIG_BYTES = 1024
 _TOKEN = re.compile(r"[0-9a-f]{16}")
 _RECORD_VALUE = re.compile(r"[\x21-\x7e]{1,127}")  # loader.txt/update.txt: a sha256 or version needs more than _VALUE
@@ -145,12 +146,11 @@ class CardPicker:
         if source.name.lower() != f"{meta.id}.so":
             raise CardError("BAD_MODULE", f"{source.name} says it is {meta.id}; its file must be {meta.id}.so.")
         view = self.inspect()
-        existing = _find(view, meta.id)
         if _compatibility(meta, view.loader) == "incompatible":
             raise CardError("INCOMPATIBLE", f"{meta.name} doesn't match the loader on this card.",
                             "Put the loader update on the card and update the camera first.")
-        if enabled and not (existing and existing.enabled):
-            self._require_room(view)
+        if enabled:
+            self._require_room(meta.id, len(data))
         target = (self._pilot if enabled else self._pilot / "off") / f"{meta.id}.so"
         _write_verified(target, data)
         for path in self._module_paths(meta.id):
@@ -171,11 +171,12 @@ class CardPicker:
             if current.compatibility == "incompatible":
                 raise CardError("INCOMPATIBLE", f"{module} doesn't match the loader on this card.",
                                 "Put the loader update on the card and update the camera first.")
-            self._require_room(view)
         paths = self._module_paths(module)
         if len(paths) != 1:
             raise CardError("DUPLICATE", f"{module} is in both pilot/ and pilot/off/.", "Remove one copy first.")
         source = paths[0]
+        if enabled:
+            self._require_room(module, source.stat().st_size)
         target = (self._pilot if enabled else self._pilot / "off") / f"{module}.so"
         target.parent.mkdir(exist_ok=True)
         source.rename(target)
@@ -264,10 +265,19 @@ class CardPicker:
         if not self._pilot.is_dir():
             raise CardError("NOT_PREPARED", "This card has no pilot folder yet.", "Prepare the card first.")
 
-    def _require_room(self, view: CardView) -> None:
-        loaded = [module for module in view.modules if module.enabled and _ID.fullmatch(module.id)]
-        if len(loaded) >= MAX_MODULES:   # the loader ignores files whose names aren't module ids
+    def _require_room(self, module: ModuleId, size: int) -> None:
+        """Refuses to put a module of size bytes in pilot/ when the loader would skip one for its count or total limit.
+
+        The other files count as the loader counts them: names that aren't module ids take no slot, and a file over
+        the 2 MiB limit takes a slot but adds nothing to the 8 MiB total.
+        """
+        others = [path.stat().st_size for path in _module_files(self._pilot)
+                  if _ID.fullmatch(path.stem.lower()) and path.stem.lower() != module]
+        if len(others) >= MAX_MODULES:
             raise CardError("TOO_MANY", f"The loader loads at most {MAX_MODULES} modules.", "Turn one off first.")
+        if size + sum(other for other in others if other <= MAX_MODULE_BYTES) > MAX_TOTAL_BYTES:
+            raise CardError("TOO_BIG_IN_TOTAL", "The loader loads at most 8 MiB of modules in total.",
+                            "Turn one off first.")
 
     def _module_paths(self, module: ModuleId) -> list[Path]:
         return [path for folder in (self._pilot, self._pilot / "off") for path in _module_files(folder)
