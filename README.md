@@ -58,7 +58,7 @@ before you install anything.
 
 - **[Erlla/sony-a7m4-custom-firmware](https://github.com/Erlla/sony-a7m4-custom-firmware)** (GPLv3): the base of this
   repository and the source of every feature. Erlla's own README is here as [README.en.md](README.en.md) (English) and
-  [upstream in Chinese](https://github.com/Erlla/sony-a7m4-custom-firmware/blob/f7063e66385cbb009634718fa18629b36ac31c66/README.md).
+  [upstream in Chinese](https://github.com/Erlla/sony-a7m4-custom-firmware/blob/d6d8d1c4f067d039a69ec7a38395cd999bfba93d/README.md).
 - **[xcsilent/a7iv-video-extensions](https://github.com/xcsilent/a7iv-video-extensions)** (Apache-2.0): the 3D LUT
   and 5.8K PAL 50p work that Erlla ported, credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **[ArcaneLantern/a7iv-open-gate-test](https://github.com/ArcaneLantern/a7iv-open-gate-test)**: open-gate ideas used
