@@ -1,5 +1,5 @@
 {
-  "comment": "Features the picker lists before their module exists, and the one-line summary shown for each, from FEATURES.md. A module's own .pilot.meta wins over this file once it is on the card or bundled. Status: planned, needs CP helper (M1b), needs encoder helper (M1c), flash only.",
+  "comment": "Features the picker lists before their module exists, and the one-line summary shown for each, from FEATURES.md. A module's own .pilot.meta wins over this file once it is on the card or bundled. Status: planned, needs CP helper (M1b), needs encoder helper (M1c), flash only, needs research (FEATURES.md: not classified yet).",
   "features": [
     {"id": "popups", "name": "Hide 4:2:2 10-bit playback popup", "method": 13, "summary": "main app only", "status": "planned"},
     {"id": "media_speed", "name": "Skip card speed check", "method": 14, "summary": "main app only", "status": "planned"},
@@ -16,6 +16,8 @@
     {"id": "os1080", "name": "3.5K oversampled 1080p", "method": 15, "summary": "image-processor and encoder tables; one part needs encoder code", "status": "needs encoder helper"},
     {"id": "lut3d", "name": "Native 3D LUTs", "method": 16, "summary": "main app and new image-processor code", "status": "needs CP helper"},
     {"id": "pal58k", "name": "5.8K oversampled PAL 50p", "method": 17, "summary": "main app and new image-processor code", "status": "needs CP helper"},
-    {"id": "dcal", "name": "Rear LCD colour calibration", "method": 18, "summary": "main app and image processor", "status": "needs CP helper"}
+    {"id": "dcal", "name": "Rear LCD colour calibration", "method": 18, "summary": "main app and image processor", "status": "needs CP helper"},
+    {"id": "usb_ssd", "name": "Record to an external USB-C SSD", "method": 19, "summary": "main app, resources, two media libraries and a background program; not classified yet", "status": "needs research"},
+    {"id": "waveform", "name": "Live exposure waveform", "method": 20, "summary": "main app, resources and image processor; also the level gauge on the histogram screen", "status": "needs CP helper"}
   ]
 }
