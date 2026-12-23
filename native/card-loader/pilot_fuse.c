@@ -140,16 +140,27 @@ PilotStatus pilot_fuse_open(struct pilot_fuse *fuse,
         *latest_out = PILOT_FUSE_STATE_NONE;
         return PILOT_STATUS_OK;
     }
-    if (tail[used - 1] != '\n') {
-        fuse->needs_newline = 1;   /* a torn append: the next record starts a new line */
-        return PILOT_STATUS_OK;    /* latest stays INVALID */
+    /* A torn append (no line end) leaves the latest state INVALID, and the next record starts
+     * a new line. The token always comes from the newest readable record, so a token already
+     * spent stays spent after a torn or unreadable last line. */
+    fuse->needs_newline = tail[used - 1] != '\n';
+    size_t line_end = fuse->needs_newline ? used : used - 1;
+    for (int newest = 1;; newest = 0) {
+        size_t line_start = line_end;
+        while (line_start > 0 && tail[line_start - 1] != '\n') --line_start;
+        size_t length = line_end - line_start;
+        if (length && tail[line_end - 1] == '\r') --length;
+        char token[PILOT_TOKEN_CHARS + 1];
+        enum pilot_fuse_state state = newest && fuse->needs_newline
+            ? PILOT_FUSE_STATE_INVALID : parse_record(tail + line_start, length, token);
+        if (newest) *latest_out = state;
+        if (state != PILOT_FUSE_STATE_INVALID) {
+            memcpy(fuse->token, token, sizeof(fuse->token));
+            return PILOT_STATUS_OK;
+        }
+        if (!line_start) return PILOT_STATUS_OK;
+        line_end = line_start - 1;
     }
-    size_t line_end = used - 1;
-    size_t line_start = line_end;
-    while (line_start > 0 && tail[line_start - 1] != '\n') --line_start;
-    if (line_end - line_start > 0 && tail[line_end - 1] == '\r') --line_end;
-    *latest_out = parse_record(tail + line_start, line_end - line_start, fuse->token);
-    return PILOT_STATUS_OK;
 }
 
 PilotStatus pilot_fuse_read_retry(const char *id, char token[PILOT_TOKEN_CHARS + 1])

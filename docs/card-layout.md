@@ -90,10 +90,15 @@ PILOT_FUSE state=ARMED|COMPLETE|TRIPPED|RETRY retry=<token or -> so=<fnv64 of th
 - **Retry.** The picker writes a fresh random token to `state/<id>/retry`: exactly 16 lowercase hex digits, no
   line end. At boot, if that token
   differs from the `retry=` value in the latest record, the loader appends `RETRY retry=<token>` and loads the
-  module. A token already recorded does nothing, so one retry can't bypass a later crash.
+  module. A token already recorded does nothing, so one retry can't bypass a later crash. A module that isn't
+  quarantined carries the current token into that boot's records, so a token written while it's healthy can't clear
+  its next crash. A torn last line keeps the token of the newest readable one.
 - The `so=` hash is for diagnosis only.
 - A crash outside any guarded window isn't attributed. A battery pull while ARMED quarantines a healthy module, and
   a retry clears it.
+- COMPLETE is written as soon as `pilot_module_init` returns. A thread or callback the module started that crashes
+  the camera later is outside the window, so the module loads again on the next boot. Modules guard such work with
+  `guard->run`. Otherwise, `pilot/disable` or taking the card out recovers the camera.
 
 ## `.pilot.meta` (module metadata)
 

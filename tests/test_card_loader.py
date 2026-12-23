@@ -87,6 +87,34 @@ def test_compile_native_refuses_a_wrong_zig_and_an_existing_workdir(tmp_path):
         compile_native(ZIG, tmp_path / "w2")
 
 
+_UNRESOLVED_MODULE = """
+extern int not_on_the_camera(int);
+extern int not_on_the_camera_either;
+volatile int sink;
+/* A constructor stays linked even with hidden visibility and --gc-sections, as pilot.so's does. */
+__attribute__((constructor)) static void start(void) { sink = UNRESOLVED; }
+int pilot_module_init(void *api) { (void)api; return UNRESOLVED; }
+"""
+
+
+@needs_zig
+@pytest.mark.parametrize("flags", ["module", "loader"])
+@pytest.mark.parametrize("reference", ["not_on_the_camera(1)", "not_on_the_camera_either"])
+def test_shared_objects_with_an_unresolved_symbol_fail_to_build(tmp_path, flags, reference):
+    """The camera dlopens with RTLD_NOW and logs nothing if a symbol is missing, so the build must refuse it."""
+    from a7m4.card_loader import _LOADER_CFLAGS, _MODULE_CFLAGS, _run_zig
+    cflags = {"module": _MODULE_CFLAGS, "loader": _LOADER_CFLAGS}[flags]
+    source = tmp_path / "mod.c"
+    source.write_text(_UNRESOLVED_MODULE, "utf-8")
+    # The same source with the reference replaced builds, so only the missing symbol makes it fail.
+    _run_zig(ZIG, [*cflags, "-DUNRESOLVED=0", str(source), "-o", str(tmp_path / "ok.so")], cwd=tmp_path)
+    with pytest.raises(ToolError) as error:
+        _run_zig(ZIG, [*cflags, f"-DUNRESOLVED={reference}", str(source), "-o", str(tmp_path / "bad.so")],
+                 cwd=tmp_path)
+    assert error.value.code == "CL_COMPILE"
+    assert "not_on_the_camera" in str(error.value)
+
+
 def _changed_offsets(a, b):
     return [i for i in range(len(a)) if a[i] != b[i]]
 
@@ -212,6 +240,68 @@ def test_build_usr_reopens_with_only_appfw_changed_and_pilot_so_added(built):
     assert set(b) - set(a) == {"lib/pilot.so"}
     differing = {p for p in a if a[p] != b.get(p)}
     assert differing == {"lib/appFw.so"}
+
+
+def _diff_ranges(a_path, b_path, chunk=1 << 24):
+    """[(start, end)] of the byte runs where two equal-length files differ."""
+    import numpy as np
+    ranges = []
+    with open(a_path, "rb") as a, open(b_path, "rb") as b:
+        base = 0
+        while True:
+            x, y = a.read(chunk), b.read(chunk)
+            assert len(x) == len(y)
+            if not x:
+                return ranges
+            for i in np.flatnonzero(np.frombuffer(x, np.uint8) != np.frombuffer(y, np.uint8)).tolist():
+                if ranges and ranges[-1][1] == base + i:
+                    ranges[-1][1] += 1
+                else:
+                    ranges.append([base + i, base + i + 1])
+            base += len(x)
+
+
+@needs_build
+def test_build_every_plaintext_byte_that_differs_from_stock_is_intended(built, tmp_path):
+    """Item 8 of the hardening list: diff the built package's plaintext against stock 6.02's, byte by byte."""
+    import zlib
+    from a7m4.firmware import decode, exact, tar_index
+    out, report = built
+    stock_plain = tmp_path / "stock.bin"
+    decode(OFFICIAL, output=stock_plain)
+    plain = out / "work/plain.bin"
+    index = tar_index(plain)
+    assert tar_index(stock_plain) == index and stock_plain.stat().st_size == plain.stat().st_size
+    ranges = _diff_ranges(stock_plain, plain)
+    owner = {name: (off, off + size) for name, (off, size) in index.items()}
+    touched = {}
+    for start, end in ranges:                                # each run lies inside one member's data
+        name = next((n for n, (lo, hi) in owner.items() if lo <= start and end <= hi), None)
+        assert name, f"bytes {start:#x}..{end:#x} differ outside any member's data (TAR headers, padding)"
+        touched.setdefault(name, []).append((start - owner[name][0], end - owner[name][0]))
+    assert set(touched) == set(report["changed_members"])
+
+    def member(path, name):
+        off, size = index[name]
+        with open(path, "rb") as stream:
+            stream.seek(off)
+            return exact(stream, size)
+
+    assert touched[WARM_BOOT] == [(3, 4)] and member(plain, WARM_BOOT)[:4] == b"WBI3"   # WBI2 -> WBI3, nothing else
+    lay = _layout()
+    assert digest(member(plain, "0400_updater/dev/nflasha1")) == lay["updater_package"]["nflasha1_member_sha256"]
+    for manifest, prefix in (("0701_part_image_sum/part_image.sum", "0700_part_image/"),
+                             ("0401_updater_sum/updater.sum", "0400_updater/")):
+        old, new = member(stock_plain, manifest).decode().splitlines(), member(plain, manifest).decode().splitlines()
+        assert len(old) == len(new)
+        for before, after in zip(old, new):
+            if before == after:
+                continue
+            fields, was = after.split(","), before.split(",")
+            name = prefix + fields[10]
+            assert name in report["changed_members"], name               # only rows of members that changed
+            assert fields[:1] + fields[2:] == was[:1] + was[2:]           # only the CRC field moved
+            assert int(fields[1], 16) == zlib.crc32(member(plain, name))  # and it is the new member's CRC
 
 
 @needs_build

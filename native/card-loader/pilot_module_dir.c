@@ -114,8 +114,21 @@ static int path_is_missing(const struct dir_stat_result *result)
            result->pf2_errno == ENOENT || result->pf2_inner == ENOENT;
 }
 
+/* The loader never creates X:/pilot (docs/card-layout.md, Card selection): a folder is made
+ * only below a card root that is still there, so a card swapped mid-boot for one without
+ * /pilot is never written. */
+static int below_card_root(const char *path)
+{
+    char root[16];
+    snprintf(root, sizeof(root), "%c:/pilot", g_pilot.drive_letter);
+    if (strcmp(path, root) == 0) return 0;
+    struct dir_stat_result result;
+    probe_directory(root, &result);
+    return result.status == 0;
+}
+
 /* Straight-line code: no loop, no retry, no recursion. At most one mkdir and
- * two stat calls per directory level. */
+ * three stat calls per directory level. */
 static int is_directory(const char *path, struct dir_log_entry *log_entry)
 {
     struct dir_stat_result before;
@@ -124,6 +137,10 @@ static int is_directory(const char *path, struct dir_log_entry *log_entry)
 
     if (!path_is_missing(&before)) {
         fill_dir_log(log_entry, "stat_failed", path, &before);
+        return -1;
+    }
+    if (!below_card_root(path)) {
+        fill_dir_log(log_entry, "no_card_root", path, &before);
         return -1;
     }
 

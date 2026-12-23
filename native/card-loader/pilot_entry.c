@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "pilot_internal.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -213,21 +214,21 @@ void pilot_port_run(void)
     (void)pilot_worker(0);
 }
 #else
+/* Runs inside appFw.so's DT_INIT (hook.S): it leaves errno as DT_INIT's caller had it. */
 __attribute__((constructor))
 static void pilot_constructor(void)
 {
     if (atomic_flag_test_and_set_explicit(&pilot_started, memory_order_acq_rel))
         return;
+    int saved_errno = errno;
 
     pilot_runtime_log("pilot.so constructor entered\n");
 
     pthread_t thread;
-    int result = pthread_create(&thread, 0, pilot_worker, 0);
-    if (result == 0) {
+    if (pthread_create(&thread, 0, pilot_worker, 0) == 0)
         pthread_detach(thread);
-        return;
-    }
-
-    pilot_runtime_log("pilot_worker create failed\n");
+    else
+        pilot_runtime_log("pilot_worker create failed\n");
+    errno = saved_errno;
 }
 #endif

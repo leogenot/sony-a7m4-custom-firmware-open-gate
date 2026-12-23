@@ -106,6 +106,38 @@ Tested on a Mac (`tests/test_card_loader.py`, `tests/native/card_loader_emu.c`, 
   everything; `patch_set` checks every old byte first and rolls back on a failed write, on both `appFw.so` and
   `libmpr.so`.
 
+### Hardening bench
+
+One command runs the whole bench (the host parts need only a C compiler; the parts that need the pinned Zig, Unicorn
+or the stock 6.02 firmware skip cleanly without them):
+
+```sh
+python -m pytest tests/test_card_loader.py tests/test_card_loader_hardening.py
+```
+
+`tests/test_card_loader_hardening.py` builds the loader with AddressSanitizer and UBSan and replays, on the Mac:
+
+- a power cut before, in the middle of, and after every card write of a first and a later boot, and before every
+  Fsys call: at most the module whose guard window was open is quarantined at the next boot, and a module only ever
+  runs while its ARMED record is on the card;
+- fuse.log cut at every byte, damaged or oversized guard files, a full card, a write-protected card, a card pulled
+  before any Fsys call, and a card swapped for a plain one (which is never written);
+- odd, long and non-ASCII file names, empty and truncated modules, the 8 MiB total, no card, a card that mounts late
+  or never, two cards, and `disable` as a file or a folder;
+- a retry token clears exactly one crash: not again after a power cut that tears fuse.log, and not when it was
+  written while the module was still healthy;
+- `tests/native/card_loader_units.c`: mutation fuzzing of the FILEINFO, `.pilot.meta`, fuse.log and retry readers,
+  random patch sets, and every protect-failure pattern over a three-patch set;
+- the island run under Unicorn inside stock `appFw.so`'s own `DT_INIT` (registers, stack and the caller's frame match
+  stock with dlopen succeeding or failing), the built ELFs' imports against 6.02's own glibc, no executable stack or
+  extra constructor, the constructor's timing and errno, the loader's stack use, the full `dc cvau`, `dsb ish`,
+  `ic ivau`, `dsb ish`, `isb` sequence after a patch, and the built package diffed against stock byte by byte.
+
+The build links every shared object with `-z defs`, so a module that needs a symbol nothing provides fails to build
+instead of failing dlopen on the camera.
+
+`python tests/card_loader_mutants.py` breaks the loader 22 ways and shows each hardening test fails on at least one.
+
 **Not tested: the camera.** Nothing in this method touches hardware. Still to record on the first camera session: the
 raw `Fsys_FindFirst`/`FindNext` statuses and FILEINFO layout (read from appFw.so's own code, not yet run), the
 `Fsys_GetMountDrives` bit-to-letter mapping, which drive is slot 1, when `libmpr.so` loads, and whether `DT_INIT`

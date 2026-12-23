@@ -72,9 +72,10 @@ struct pilot_fsys_check_diagnostic {
     int pf2_inner;
 };
 
-/* One regular file in a listed directory. */
+/* One regular file in a listed directory. `name` points into Fsys's FILEINFO and is valid
+ * only during the visit; it is NUL-terminated inside that buffer, at any length. */
 struct pilot_dir_entry {
-    char name[64];
+    const char *name;
     uint64_t size;
 };
 
