@@ -178,6 +178,24 @@ drive=B
 
 `update.txt` describes only the staged package: `version`, `sha256`, `abi`, `loader_revision`.
 
+## Preparing a card and adding modules (picker)
+
+`CardPicker.prepare()` creates `pilot/` and `pilot/off/` on a fresh card. The loader never creates `pilot/`, so this
+is how a plain card becomes a module card. Preparing a card that already has them changes nothing.
+
+`CardPicker.add_module(source, enabled)` copies a module file to `pilot/<id>.so` (on) or `pilot/off/<id>.so` (off),
+through a temporary file, a replace and a read-back. It refuses:
+
+- a file over 2 MiB, or one without a valid `.pilot.meta`;
+- a file not named `<id>.so` for the id in its metadata;
+- a module known to be incompatible with `loader.txt`. Without `loader.txt` the picker can't tell, so it adds it;
+- turning on a 17th module, or one that takes the modules in `pilot/` over 8 MiB in total. `set_enabled` refuses
+  both too.
+
+A module already on the card is replaced, and its copy in the other folder is removed, so the module ends up on or
+off as asked. Its `modules/<id>/` and `state/<id>/` stay. Writing modules and staging the loader both need a
+prepared card.
+
 ## Staging the loader update (picker)
 
 The picker copies a release's `BODYDATA.DAT`, verified against its recorded sha256, to a temporary file in the card

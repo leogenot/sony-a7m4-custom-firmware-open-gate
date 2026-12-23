@@ -1,0 +1,61 @@
+# Builds the card feature picker, unsigned: a .dmg on macOS (Apple silicon) and an .exe on Windows.
+# Every run keeps both as artifacts; a pushed release tag also attaches them to that GitHub release.
+name: Picker
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["beta-*", "alpha-*", "picker-*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15        # arm64
+            file: dist/A7IV-Card-Features.dmg
+          - os: windows-2025
+            file: dist/A7IV-Card-Features.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install ".[test,picker-build]"
+      - name: Test the card code
+        run: python -m pytest tests/test_module_meta.py tests/test_card.py tests/test_picker_app.py
+      - name: Build
+        run: python picker/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ matrix.file }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes "Card feature picker builds."
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber dist/A7IV-Card-Features.dmg dist/A7IV-Card-Features.exe
