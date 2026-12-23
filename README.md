@@ -20,9 +20,9 @@ All of Erlla's methods, tools and documentation are here unchanged; this page, [
 
 ## Status
 
-- **Loader:** written and tested on a computer (build, signature, file layout, crash fuse), not yet on a camera. It
-  lives on the [`card-loader`](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/tree/card-loader)
-  branch and comes to `main` first ([ROADMAP.md](ROADMAP.md), M1).
+- **Loader:** written and tested on a computer (build, signature, file layout, crash fuse), not yet on a camera. The
+  code is in [`native/card-loader`](native/card-loader), and its [method page](methods/15-card-loader/README.en.md)
+  says how to build the package ([ROADMAP.md](ROADMAP.md), M1).
 - **Modules:** none ready. [FEATURES.md](FEATURES.md) lists each of Erlla's features and whether it can become a card
   module.
 
@@ -59,7 +59,7 @@ a card folder directly, or `--modules <folder>` to offer module files you built.
 ## Safety
 
 **What gets flashed.** The loader package starts from Sony's official 6.02 `BODYDATA.DAT` and changes only three
-things ([method](https://github.com/leogenot/sony-a7m4-custom-firmware-open-gate/blob/card-loader/methods/15-card-loader/README.en.md)):
+things ([method](methods/15-card-loader/README.en.md)):
 
 - **A resident loader.** `appFw.so` gains a ~40-byte start-up hook that loads `/usr/lib/pilot.so`; `pilot.so` then
   reads the module files from the card.
