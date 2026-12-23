@@ -332,7 +332,6 @@ def test_a_card_pulled_at_any_moment_of_boot_never_hangs_or_runs_an_unguarded_mo
 
 
 @needs_cc
-@pytest.mark.xfail(strict=True, reason="defect: the module-folder helper creates X:/pilot on a swapped card")
 def test_a_card_swapped_mid_boot_for_a_plain_card_is_never_written(emu, tmp_path):
     template = _probe_card(tmp_path)
     plain_template = tmp_path / "plain"
