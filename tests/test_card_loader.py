@@ -90,12 +90,14 @@ def test_compile_native_refuses_a_wrong_zig_and_an_existing_workdir(tmp_path):
 _UNRESOLVED_MODULE = """
 extern int not_on_the_camera(int);
 extern int not_on_the_camera_either;
+volatile int sink;
+/* A constructor stays linked even with hidden visibility and --gc-sections, as pilot.so's does. */
+__attribute__((constructor)) static void start(void) { sink = UNRESOLVED; }
 int pilot_module_init(void *api) { (void)api; return UNRESOLVED; }
 """
 
 
 @needs_zig
-@pytest.mark.xfail(strict=True, reason="defect: a module needing a symbol nothing provides links, then fails dlopen")
 @pytest.mark.parametrize("flags", ["module", "loader"])
 @pytest.mark.parametrize("reference", ["not_on_the_camera(1)", "not_on_the_camera_either"])
 def test_shared_objects_with_an_unresolved_symbol_fail_to_build(tmp_path, flags, reference):

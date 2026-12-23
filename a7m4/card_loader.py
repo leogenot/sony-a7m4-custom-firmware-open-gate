@@ -33,8 +33,9 @@ _ISLAND_CFLAGS = ("-target", "aarch64-freestanding-none", "-mcpu=generic-neon-fp
                   "-fno-stack-protector", "-ffreestanding", "-Wall", "-Wextra", "-Werror", "-Wl,-no-pie",
                   "-Wl,--build-id=none")
 # Shared objects for the camera's glibc: old enough to run on the A7 IV, stripped and build-id-free for reproducibility.
+# -z defs: every import must resolve at link time, since the camera's RTLD_NOW dlopen fails silently otherwise.
 _SHARED_CFLAGS = ("-target", "aarch64-linux-gnu.2.25", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", "-s",
-                  "-Wl,--build-id=none")
+                  "-Wl,--build-id=none", "-Wl,-z,defs")
 # The loader exports nothing: modules get their API through pilot_module_init.
 _LOADER_CFLAGS = _SHARED_CFLAGS + ("-fvisibility=hidden",)
 # Modules must export pilot_module_init, so they keep default visibility.
