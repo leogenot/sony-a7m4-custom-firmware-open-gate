@@ -773,3 +773,72 @@ def test_the_constructor_returns_at_once_and_preserves_errno(tmp_path, stage):
     assert int(fields["us"]) < 100_000, out                   # the worker thread does the waiting, not the hook
     if stage == "writable":
         assert "pilot.so constructor entered" in (stage_root / "pilot-runtime.log").read_text()
+
+
+# ---- 5: patch_set across modules, and libmpr.so arriving late ---------------------------------------------------------
+
+_SAME_BYTES = r'''
+static unsigned char stock(uint64_t va) { return (unsigned char)((va * 7u + 3u) & 0xffu); }
+PilotStatus pilot_module_init(const PilotApi *a) {
+    unsigned char expected[4], mine[4] = {MARK, MARK, MARK, MARK}, now[4];
+    for (int i = 0; i < 4; ++i) expected[i] = stock(0x40 + i);
+    PilotPatch p = {PILOT_TARGET_APPFW, 0x40, expected, mine, 4};
+    PilotStatus status = a->memory->patch_set(a->memory, &p, 1);
+    a->memory->read(a->memory, PILOT_TARGET_APPFW, 0x40, now, 4);
+    char line[64];
+    snprintf(line, sizeof line, "status=%d now=%02x%02x%02x%02x", (int)status, now[0], now[1], now[2], now[3]);
+    return a->mlog->print(a->mlog, line);
+}
+'''
+
+_LATE_LIBMPR = r'''
+static const PilotApi *api;
+static unsigned char expected[4], mine[4] = {0x5a, 0x5a, 0x5a, 0x5a};
+static PilotStatus patch(void *context) {
+    PilotPatch p = {PILOT_TARGET_LIBMPR, 0x30, expected, mine, 4};
+    PilotStatus status = api->memory->patch_set(api->memory, &p, 1);
+    char line[48];
+    snprintf(line, sizeof line, "%s status=%d", (const char *)context, (int)status);
+    api->mlog->print(api->mlog, line);
+    return status;
+}
+static void *later(void *unused) {
+    (void)unused;
+    for (int i = 0; i < 50 && api->guard->run(api->guard, patch, "later") == PILOT_STATUS_NOT_FOUND; ++i)
+        usleep(20000);
+    return 0;
+}
+PilotStatus pilot_module_init(const PilotApi *a) {
+    api = a;
+    for (int i = 0; i < 4; ++i) expected[i] = (unsigned char)(((0x30 + i) * 7u + 3u) & 0xffu);
+    if (patch("init") == PILOT_STATUS_NOT_FOUND) {      /* libmpr.so isn't loaded yet: try again later */
+        pthread_t thread;
+        if (pthread_create(&thread, 0, later, 0) != 0) return PILOT_STATUS_SYSTEM;
+        pthread_detach(thread);
+    }
+    return PILOT_STATUS_OK;
+}
+'''
+
+
+@needs_cc
+def test_two_modules_patching_the_same_bytes_the_second_gets_a_conflict(emu, tmp_path):
+    card = cl._card(tmp_path)
+    for ident, mark in (("a_first", "0xa1"), ("b_second", "0xb2")):
+        cl._module(tmp_path, card, f"{ident}.so", f"#define MARK {mark}\n" + _SAME_BYTES,
+                   meta=cl._meta(ident, "PILOT_FEATURE_MEMORY_APPFW"))
+    assert _run(emu, {"B": card}).returncode == 0
+    log = lambda ident: (card / f"pilot/modules/{ident}/module.log").read_text().splitlines()[-1]  # noqa: E731
+    assert log("a_first").endswith("status=0 now=a1a1a1a1")
+    assert log("b_second").endswith("status=-4 now=a1a1a1a1")        # CONFLICT; the first module's bytes stay
+
+
+@needs_cc
+def test_a_module_can_patch_libmpr_once_it_arrives(emu, tmp_path):
+    card = cl._card(tmp_path)
+    cl._module(tmp_path, card, "late.so", _LATE_LIBMPR, meta=cl._meta("late", "PILOT_FEATURE_MEMORY_LIBMPR"))
+    assert _run(emu, {"B": card}, EMU_LIBMPR_AFTER=3, EMU_LINGER_MS=1500).returncode == 0
+    lines = [line.split(" ", 1)[1] for line in (card / "pilot/modules/late/module.log").read_text().splitlines()]
+    assert lines[0] == "init status=-8"                               # NOT_FOUND, nothing written
+    assert lines[-1] == "later status=0" and lines[1:-1] == ["later status=-8"] * (len(lines) - 2)
+    assert cl._states(card, "late")[-2:] == ["ARMED", "COMPLETE"]     # the later patch ran inside a guard window
