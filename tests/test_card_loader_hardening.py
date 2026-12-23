@@ -842,3 +842,38 @@ def test_a_module_can_patch_libmpr_once_it_arrives(emu, tmp_path):
     assert lines[0] == "init status=-8"                               # NOT_FOUND, nothing written
     assert lines[-1] == "later status=0" and lines[1:-1] == ["later status=-8"] * (len(lines) - 2)
     assert cl._states(card, "late")[-2:] == ["ARMED", "COMPLETE"]     # the later patch ran inside a guard window
+
+
+def test_the_loader_needs_little_of_its_thread_s_stack(tmp_path):
+    """The worker runs the loader and every module's init on one default-size pthread stack (glibc: RLIMIT_STACK, at
+    least its 2 MiB-class default). The loader has no recursion, so the sum of all its AArch64 frames bounds its own
+    use; module init and libc calls get the rest."""
+    import io
+    from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
+    from elftools.elf.elffile import ELFFile
+    from a7m4 import card_loader as L
+    if not cl.ZIG.is_file():
+        pytest.skip("pinned Zig not available")
+    flags = [f for f in L._LOADER_CFLAGS if f != "-s"]                   # keep .symtab to find each function
+    L._run_zig(cl.ZIG, [*flags, "-I", str(NATIVE), *(str(NATIVE / s) for s in L._LOADER_SRC),
+                        "-o", str(tmp_path / "pilot.so")], cwd=tmp_path)
+    data = (tmp_path / "pilot.so").read_bytes()
+    elf = ELFFile(io.BytesIO(data))
+    text = elf.get_section_by_name(".text")
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    frames = {}
+    for sym in elf.get_section_by_name(".symtab").iter_symbols():
+        if sym["st_info"]["type"] != "STT_FUNC" or not sym["st_size"]:
+            continue
+        start = sym["st_value"] - text["sh_addr"] + text["sh_offset"]
+        size = 0
+        for ins in md.disasm(data[start:start + min(sym["st_size"], 64)], sym["st_value"]):
+            text_ = f"{ins.mnemonic} {ins.op_str}"
+            if m := re.match(r"(stp|str)\s.*\[sp, #-(0x[0-9a-f]+|\d+)\]!", text_):
+                size += int(m[2], 0)
+            elif m := re.match(r"sub\s+sp, sp, #(0x[0-9a-f]+|\d+)(, lsl #12)?", text_):
+                size += int(m[1], 0) << (12 if m[2] else 0)
+        frames[sym.name] = size
+    assert len(frames) > 40 and frames.get("memory_patch_set", 0) > 0
+    assert max(frames.values()) <= 4096, max(frames.items(), key=lambda kv: kv[1])
+    assert sum(frames.values()) <= 16 * 1024, sum(frames.values())
