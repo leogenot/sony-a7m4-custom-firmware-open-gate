@@ -31,7 +31,8 @@
  *   EMU_STAT_BYTES=<n>     Fsys_Stat fills <n> bytes of its buffer (the camera's layout is not
  *                          glibc's struct stat)
  *   EMU_JOURNAL=<file>     one line per event: "create|mkdir|write <camera path>"
- * On a clean exit stderr ends with "emu calls=<n> events=<n> mount_calls=<n>".
+ *   EMU_LIST_SIZE=<n>      FindFirst/FindNext report every file's size as <n>
+ * On a clean exit stderr ends with "emu calls=<n> events=<n> mount_calls=<n> read_bytes=<n>".
  */
 #define _GNU_SOURCE
 #include <dirent.h>
@@ -61,6 +62,7 @@ static char g_drives[26][1024];
 #define EMU_FSYS_ERROR (-1)
 
 static unsigned int g_calls, g_events, g_mount_calls;
+static unsigned long g_read_bytes;
 static long g_card_bytes = -1;   /* -1: unlimited */
 
 static unsigned long env_number(const char *name, unsigned long fallback)
@@ -118,7 +120,8 @@ static int emu_cut_pending(void)
 
 static void emu_stats(void)
 {
-    fprintf(stderr, "emu calls=%u events=%u mount_calls=%u\n", g_calls, g_events, g_mount_calls);
+    fprintf(stderr, "emu calls=%u events=%u mount_calls=%u read_bytes=%lu\n", g_calls, g_events, g_mount_calls,
+            g_read_bytes);
 }
 
 /* ---- patch targets ------------------------------------------------------------------ */
@@ -248,7 +251,9 @@ int Fsys_Read(void *handle, void *buffer, size_t length)
     emu_call();
     struct emu_handle *h = handle;
     if (!handle_alive(h)) return EMU_FSYS_ERROR;
-    return (int)read(h->fd, buffer, length);
+    ssize_t count = read(h->fd, buffer, length);
+    if (count > 0) g_read_bytes += (unsigned long)count;
+    return (int)count;
 }
 
 int Fsys_Write(void *handle, const void *buffer, size_t length)
@@ -352,6 +357,7 @@ static int emu_fill(unsigned char *info)
         snprintf(name, 256, "%s", entry->d_name);
         memcpy(info, &name, sizeof name);
         uint64_t size = (uint64_t)st.st_size;
+        if (getenv("EMU_LIST_SIZE")) size = env_number("EMU_LIST_SIZE", 0);   /* what FILEINFO claims */
         memcpy(info + 8, &size, sizeof size);
         info[0x26] = S_ISDIR(st.st_mode) ? 0x10 : 0x20;
         return 0;

@@ -57,9 +57,10 @@ def _run(emu, drives, **env):
 
 
 def _stats(done):
-    match = re.search(r"emu calls=(\d+) events=(\d+) mount_calls=(\d+)", done.stderr)
+    match = re.search(r"emu calls=(\d+) events=(\d+) mount_calls=(\d+) read_bytes=(\d+)", done.stderr)
     assert match, done.stderr
-    return {"calls": int(match[1]), "events": int(match[2]), "mount_calls": int(match[3])}
+    return {"calls": int(match[1]), "events": int(match[2]), "mount_calls": int(match[3]),
+            "read_bytes": int(match[4])}
 
 
 def _journal(path):
@@ -390,16 +391,30 @@ _PAD = "__attribute__((used)) static const unsigned char pad[{size}] = {{1}};\n"
 
 
 @needs_cc
-def test_the_8_mib_total_skips_only_the_modules_past_it(emu, tmp_path):
+@pytest.mark.parametrize("listed", ["true", "zero"])
+def test_the_8_mib_total_skips_only_the_modules_past_it(emu, tmp_path, listed):
+    """Also when FindFirst/FindNext report a size of 0: the loader counts the bytes it really read."""
     card = _probe_card(tmp_path, ())
     for ident in ("m1", "m2", "m3", "m4", "m5"):
-        cl._module(tmp_path, card, f"{ident}.so", _PAD.format(size=1_900_000) + cl._LOG_INIT)
-    cl._module(tmp_path, card, "m6.so", cl._LOG_INIT)            # small: still fits after m5 is refused
+        _module(tmp_path, card, f"{ident}.so", _PAD.format(size=1_900_000) + cl._LOG_INIT)
+    _module(tmp_path, card, "m6.so", cl._LOG_INIT)               # small: still fits after m5 is refused
     assert sum((card / f"pilot/m{i}.so").stat().st_size for i in range(1, 6)) > 8 * 1024 * 1024
-    assert _run(emu, {"B": card}).returncode == 0
+    env = {"EMU_LIST_SIZE": 0} if listed == "zero" else {}
+    assert _run(emu, {"B": card}, **env).returncode == 0
     results = cl._results(card)
     assert [results[f"m{i}"][0] for i in range(1, 7)] == ["loaded"] * 4 + ["skipped", "loaded"]
     assert results["m5"] == ("skipped", "reason=too_big")
+
+
+@needs_cc
+def test_limits_before_reading_skip_a_huge_file_without_reading_it(emu, tmp_path):
+    card = _probe_card(tmp_path, ("ok",))
+    huge = card / "pilot/huge.so"
+    with huge.open("wb") as stream:
+        stream.truncate(64 * 1024 * 1024)                          # sparse
+    done = _run(emu, {"B": card}, EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / "probe")
+    assert done.returncode == 0 and cl._results(card)["huge"] == ("skipped", "reason=too_big")
+    assert _stats(done)["read_bytes"] < 1024 * 1024                # ok.so and the guard files, never huge.so
 
 
 # ---- 4: no card, late cards, the disable marker ---------------------------------------------------------------------
@@ -440,6 +455,7 @@ def test_two_cards_where_only_the_late_one_has_pilot(emu, tmp_path):
     assert _run(emu, {"B": plain, "C": card}, EMU_JOURNAL=journal, EMU_CARD_DIR=card,
                 EMU_PROBE_DIR=tmp_path / "probe").returncode == 0
     assert cl._tree(plain) == {"DCIM": None}
+    assert cl._results(card)["ok"][0] == "loaded"
     _assert_only_pilot_writes(_journal(journal), drive="C")
 
 
@@ -841,7 +857,8 @@ def test_a_module_can_patch_libmpr_once_it_arrives(emu, tmp_path):
     lines = [line.split(" ", 1)[1] for line in (card / "pilot/modules/late/module.log").read_text().splitlines()]
     assert lines[0] == "init status=-8"                               # NOT_FOUND, nothing written
     assert lines[-1] == "later status=0" and lines[1:-1] == ["later status=-8"] * (len(lines) - 2)
-    assert cl._states(card, "late")[-2:] == ["ARMED", "COMPLETE"]     # the later patch ran inside a guard window
+    # init's window, then one ARMED/COMPLETE window per guarded retry from the module thread
+    assert cl._states(card, "late") == ["ARMED", "COMPLETE"] * len(lines)
 
 
 def test_the_loader_needs_little_of_its_thread_s_stack(tmp_path):
