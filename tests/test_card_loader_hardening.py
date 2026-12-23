@@ -718,3 +718,59 @@ def test_stock_appfw_already_loads_every_library_the_loader_needs(built_native):
     loader = {t.needed for t in _elf(built_native.loader).get_section_by_name(".dynamic").iter_tags()
               if t.entry.d_tag == "DT_NEEDED"}
     assert loader <= appfw, loader - appfw         # no libpthread or libdl arrives late through dlopen
+
+
+# ---- 6: the constructor the island's dlopen runs ---------------------------------------------------------------------
+
+_CTOR_DRIVER = r'''
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#include "pilot_internal.h"
+/* pilot_target.c is camera-only; the loader dylib finds these in this executable. */
+PilotStatus pilot_target_locate(PilotTarget t, uint64_t va, size_t n, uintptr_t *a, struct pilot_segment *s)
+{ (void)t; (void)va; (void)n; (void)a; (void)s; return PILOT_STATUS_NOT_FOUND; }
+int pilot_target_protect(uintptr_t p, size_t n, int prot) { (void)p; (void)n; (void)prot; return -1; }
+int main(int argc, char **argv) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    errno = 4242;
+    void *handle = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
+    int saved = errno;
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    long us = (b.tv_sec - a.tv_sec) * 1000000l + (b.tv_nsec - a.tv_nsec) / 1000;
+    printf("handle=%d errno=%d us=%ld\n", handle != 0, saved, us);
+    if (!handle) printf("error=%s\n", dlerror());
+    return 0;
+}
+'''
+
+
+@needs_cc
+@pytest.mark.xfail(strict=True, reason="defect: the constructor's runtime-log mkdir leaks errno to DT_INIT's caller")
+@pytest.mark.parametrize("stage", ["writable", "missing"])
+def test_the_constructor_returns_at_once_and_preserves_errno(tmp_path, stage):
+    stage_root = tmp_path / "stage" if stage == "writable" else tmp_path / "no/such/dir"
+    if stage == "writable":
+        stage_root.mkdir()
+        (stage_root / "pilot-runtime.log").write_text("")
+    loader = tmp_path / "pilot.dylib"
+    sources = [s for s in cl.HOST_SRC]                                  # without -DPILOT_PORT_SYNC: the camera entry
+    cl._compile(["-std=c11", "-shared", "-fPIC", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+                 "-fvisibility=hidden", f'-DPILOT_PORT_STAGE_ROOT="{stage_root}"', "-Wl,-undefined,dynamic_lookup",
+                 "-I", str(NATIVE), *[str(NATIVE / s) for s in sources], "-o", str(loader)])
+    driver_src = tmp_path / "driver.c"
+    driver_src.write_text(_CTOR_DRIVER)
+    driver = tmp_path / "driver"
+    cl._compile(["-std=c11", "-O1", "-I", str(NATIVE), str(driver_src), "-o", str(driver)])
+    # macOS verifies a freshly built dylib on its first load (~150 ms whatever it holds): time the second run.
+    subprocess.run([str(driver), str(loader)], capture_output=True, timeout=30)
+    out = subprocess.run([str(driver), str(loader)], capture_output=True, text=True, timeout=30).stdout
+    fields = dict(item.split("=", 1) for item in out.split())
+    assert fields["handle"] == "1", out
+    assert fields["errno"] == "4242", out                     # DT_INIT's caller sees the errno it had
+    assert int(fields["us"]) < 100_000, out                   # the worker thread does the waiting, not the hook
+    if stage == "writable":
+        assert "pilot.so constructor entered" in (stage_root / "pilot-runtime.log").read_text()
