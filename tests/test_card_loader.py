@@ -87,6 +87,32 @@ def test_compile_native_refuses_a_wrong_zig_and_an_existing_workdir(tmp_path):
         compile_native(ZIG, tmp_path / "w2")
 
 
+_UNRESOLVED_MODULE = """
+extern int not_on_the_camera(int);
+extern int not_on_the_camera_either;
+int pilot_module_init(void *api) { (void)api; return UNRESOLVED; }
+"""
+
+
+@needs_zig
+@pytest.mark.xfail(strict=True, reason="defect: a module needing a symbol nothing provides links, then fails dlopen")
+@pytest.mark.parametrize("flags", ["module", "loader"])
+@pytest.mark.parametrize("reference", ["not_on_the_camera(1)", "not_on_the_camera_either"])
+def test_shared_objects_with_an_unresolved_symbol_fail_to_build(tmp_path, flags, reference):
+    """The camera dlopens with RTLD_NOW and logs nothing if a symbol is missing, so the build must refuse it."""
+    from a7m4.card_loader import _LOADER_CFLAGS, _MODULE_CFLAGS, _run_zig
+    cflags = {"module": _MODULE_CFLAGS, "loader": _LOADER_CFLAGS}[flags]
+    source = tmp_path / "mod.c"
+    source.write_text(_UNRESOLVED_MODULE, "utf-8")
+    # The same source with the reference replaced builds, so only the missing symbol makes it fail.
+    _run_zig(ZIG, [*cflags, "-DUNRESOLVED=0", str(source), "-o", str(tmp_path / "ok.so")], cwd=tmp_path)
+    with pytest.raises(ToolError) as error:
+        _run_zig(ZIG, [*cflags, f"-DUNRESOLVED={reference}", str(source), "-o", str(tmp_path / "bad.so")],
+                 cwd=tmp_path)
+    assert error.value.code == "CL_COMPILE"
+    assert "not_on_the_camera" in str(error.value)
+
+
 def _changed_offsets(a, b):
     return [i for i in range(len(a)) if a[i] != b[i]]
 
