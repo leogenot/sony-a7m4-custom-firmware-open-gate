@@ -737,7 +737,6 @@ def test_stock_appfw_already_loads_every_library_the_loader_needs(built_native):
 
 
 
-@pytest.mark.xfail(strict=True, reason="defect: Zig 0.15.2's __clear_cache has no dsb ish between ic ivau and isb")
 def test_the_loader_publishes_patched_code_with_the_full_cache_barrier_sequence(built_native):
     """ARM ARM's sequence for new code: dc cvau, dsb ish, ic ivau, dsb ish, isb. Without the second dsb the isb can
     run before the invalidate completes, and another core (or this one) may still fetch the old instruction."""

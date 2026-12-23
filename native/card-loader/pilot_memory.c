@@ -65,6 +65,27 @@ static PilotStatus resolve(PilotTarget target, uint64_t elf_va, size_t length,
     return PILOT_STATUS_OK;
 }
 
+/* Make freshly written instructions visible to instruction fetch on every core. On the
+ * camera this is the ARM ARM sequence written out: Zig 0.15.2's __clear_cache issues no
+ * dsb ish between ic ivau and isb, so the isb could retire before the invalidate. */
+static void sync_code(uintptr_t start, uintptr_t end)
+{
+#if defined(__aarch64__) && defined(__linux__)
+    uint64_t ctr;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    uintptr_t data_line = (uintptr_t)4 << ((ctr >> 16) & 0xf);
+    uintptr_t code_line = (uintptr_t)4 << (ctr & 0xf);
+    for (uintptr_t line = start & ~(data_line - 1u); line < end; line += data_line)
+        __asm__ volatile("dc cvau, %0" : : "r"(line) : "memory");
+    __asm__ volatile("dsb ish" : : : "memory");
+    for (uintptr_t line = start & ~(code_line - 1u); line < end; line += code_line)
+        __asm__ volatile("ic ivau, %0" : : "r"(line) : "memory");
+    __asm__ volatile("dsb ish\n\tisb" : : : "memory");
+#else
+    __builtin___clear_cache((char *)start, (char *)end);
+#endif
+}
+
 static enum write_outcome write_site(const struct site *site, const void *bytes,
                                      size_t length)
 {
@@ -72,7 +93,7 @@ static enum write_outcome write_site(const struct site *site, const void *bytes,
                              site->protection | PROT_WRITE) != 0)
         return WRITE_NOT_STARTED;
     memcpy((void *)site->address, bytes, length);
-    __builtin___clear_cache((char *)site->address, (char *)site->address + length);
+    sync_code(site->address, site->address + length);
     if (pilot_target_protect(site->page_start, site->page_length, site->protection) != 0)
         return WRITE_LEFT_WRITABLE;
     return WRITE_OK;
