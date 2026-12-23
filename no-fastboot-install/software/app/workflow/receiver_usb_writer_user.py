@@ -39,8 +39,21 @@ def poll_publication(name, size, directory, evidence, report, read, decode_resul
         sleep(0.1)
     raise TimeoutError('Native ' + name + ' deadline; do not repeat upload/COMMIT')
 
-def run_protocol(session, folder, evidence, *, sleep=time.sleep, clock=time.monotonic, timeout=120):
-    """One bootstrap, one PREPARE, one COMMIT; no retry of any write trigger."""
+def run_protocol(session, folder, evidence, *, sleep=time.sleep, clock=time.monotonic, timeout=120, confirm=None, dry_run=False):
+    """One bootstrap, one PREPARE, one COMMIT; no retry of any write trigger.
+
+    A dry-run stop sits between PREPARE and COMMIT, where the native worker has
+    closed the target device and recorded write_calls == 0 (nothing is written
+    to the camera until the COMMIT token). Pass dry_run=True to stop there
+    unconditionally, or confirm=<callable> to decide: confirm receives a deep
+    copy of the run report (including the verified `prepared` body with
+    before_sha256 == source) and returns True to write COMMIT or False to stop.
+    Either stop returns the report with outcome 'STOPPED_BEFORE_COMMIT' and
+    commit_attempts == 0; the worker's COMMIT-token deadline then expires and it
+    exits having written nothing. With neither set, the committing path is
+    unchanged apart from a commit_confirmed=True flag on the report; the
+    prepared_intent.json record and the confirm call happen only when a gate is
+    in play, so the default path gains no new pre-COMMIT I/O."""
     folder = local_path(folder)
     meta = validate(folder)
     evidence = local_path(evidence)
@@ -95,6 +108,17 @@ def run_protocol(session, folder, evidence, *, sleep=time.sleep, clock=time.mono
         prepared = decode(poll('prepared', RESULT.size), meta)
         require(prepared['phase'] == 3 and prepared['error'] == 0 and (prepared['flags'] == 31) and (prepared['write_calls'] == 0) and (prepared['before_sha256'] == meta['source_sha256']) and all((prepared[k] == ready[k] for k in ('euid', 'pid', 'ppid', 'loader_pid', 'cleanup'))), 'Prepared body/source/staging contract failed')
         report['prepared'] = prepared
+        proceed = not dry_run
+        if dry_run or confirm is not None:
+            report['state'] = 'PREPARED_AWAITING_CONFIRM'
+            save_json(evidence / 'prepared_intent.json', report)
+            if proceed and confirm is not None:
+                proceed = bool(confirm(json.loads(json.dumps(report))))
+        report['commit_confirmed'] = proceed
+        if not proceed:
+            report['state'] = 'STOPPED_BEFORE_COMMIT'
+            report['outcome'] = 'STOPPED_BEFORE_COMMIT'
+            return report
         report['state'] = 'COMMIT_OUTCOME_UNKNOWN'
         report['outcome'] = 'COMMIT_OUTCOME_UNKNOWN'
         report['commit_attempts'] = 1
