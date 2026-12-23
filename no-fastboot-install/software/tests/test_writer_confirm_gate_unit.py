@@ -32,7 +32,7 @@ def drive(confirm=None, dry_run=False):
         report = run(session, job, root / 'out', sleep=lambda d: tick.__setitem__(0, tick[0] + d),
                      clock=lambda: tick[0], timeout=1, confirm=confirm, dry_run=dry_run)
         outcome = report
-    except Exception as error:  # noqa: BLE001 - the test inspects the raised error
+    except Exception as error:  # the test inspects whatever run_protocol raises
         outcome = error
     on_disk = json.loads((root / 'out/run.json').read_text('utf-8'))
     return outcome, report, calls, on_disk
