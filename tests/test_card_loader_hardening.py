@@ -533,3 +533,188 @@ def test_the_guard_file_readers_survive_mutated_files(units, mode):
 def test_patch_set_is_all_or_nothing_under_every_protect_failure(units):
     _units(units["camera"], "patch-exhaustive")
     _units(units["camera"], "patch", 300000, 5)
+
+
+# ---- 7: the island, run under Unicorn on the real appFw.so bytes ----------------------------------------------------
+
+_SENTINEL = 0x7EAD0000                     # DT_INIT's caller (ld.so's call_init) returns here
+_STACK_TOP = 0x7F000000
+_CALLER_SAVED = {f"x{n}" for n in range(19)}
+
+
+@pytest.fixture(scope="module")
+def hooked(tmp_path_factory):
+    unicorn = pytest.importorskip("unicorn")
+    if not (cl.ZIG.is_file() and cl.APPFW.is_file()):
+        pytest.skip("needs the pinned Zig and the unpacked stock appFw.so")
+    native = cl.compile_native(cl.ZIG, tmp_path_factory.mktemp("island") / "build")
+    stock = cl.APPFW.read_bytes()
+    return unicorn, stock, cl.compose_hook(stock, native.island, cl._layout())
+
+
+def _dt_init(unicorn, appfw, dlopen_result, inner_x0=0x1234):
+    """Runs appFw.so's DT_INIT from its entry to its return, as ld.so calls it. Only PT_LOAD[0]'s file bytes are
+    mapped (anything past p_filesz reads as unmapped), the stack above sp holds the caller's frame, and the two calls
+    DT_INIT can make are stubs that clobber every caller-saved register, as AAPCS64 allows."""
+    import struct
+    from unicorn import arm64_const as R
+    lay = cl._layout()
+    filesz = struct.unpack_from("<Q", appfw, 0x40 + 0x20)[0]
+    uc = unicorn.Uc(unicorn.UC_ARCH_ARM64, unicorn.UC_MODE_ARM)
+    page = 0x1000
+    uc.mem_map(0, (filesz + page - 1) & ~(page - 1), unicorn.UC_PROT_READ | unicorn.UC_PROT_EXEC)
+    uc.mem_write(0, appfw[:filesz])
+    uc.mem_map(_STACK_TOP - 0x100000, 0x100000)
+    caller_frame = bytes((i * 37 + 11) & 0xFF for i in range(0x400))
+    sp = _STACK_TOP - 0x400
+    uc.mem_write(sp, caller_frame)
+    uc.mem_map(_SENTINEL, page, unicorn.UC_PROT_READ | unicorn.UC_PROT_EXEC)
+    regs = {f"x{n}": 0x1000_0000_0000 + n for n in range(29)}
+    regs.update(x0=1, x1=_STACK_TOP - 0x200, x2=_STACK_TOP - 0x100)          # argc, argv, envp
+    for name, value in regs.items():
+        uc.reg_write(getattr(R, f"UC_ARM64_REG_{name.upper()}"), value)
+    uc.reg_write(R.UC_ARM64_REG_X29, 0x7E00_0000)
+    uc.reg_write(R.UC_ARM64_REG_X30, _SENTINEL)
+    uc.reg_write(R.UC_ARM64_REG_SP, sp)
+    dlopen_stub = int(lay["appfw"]["dlopen_stub_va"], 0)
+    inner = 0x1836878                       # DT_INIT's own call (bl at 0x1714d50)
+    calls = []
+
+    def stub(uc, address, size, _):
+        if address not in (dlopen_stub, inner):
+            return
+        sp_now = uc.reg_read(R.UC_ARM64_REG_SP)
+        x0, x1 = uc.reg_read(R.UC_ARM64_REG_X0), uc.reg_read(R.UC_ARM64_REG_X1)
+        call = {"at": address, "sp": sp_now, "x1": x1, "ret": uc.reg_read(R.UC_ARM64_REG_X30)}
+        if address == dlopen_stub:
+            call["path"] = bytes(uc.mem_read(x0, 32)).split(b"\0", 1)[0]
+        calls.append(call)
+        uc.mem_write(sp_now - 0x200, b"\xcc" * 0x200)                         # the callee's own stack use
+        for n in range(19):
+            uc.reg_write(getattr(R, f"UC_ARM64_REG_X{n}"), 0xBAD0_0000 + n)
+        uc.reg_write(R.UC_ARM64_REG_X0, dlopen_result if address == dlopen_stub else inner_x0)
+        uc.reg_write(R.UC_ARM64_REG_PC, call["ret"])
+
+    uc.hook_add(unicorn.UC_HOOK_CODE, stub)
+    dt_init = int(lay["appfw"]["dt_init_va"], 0)
+    uc.emu_start(dt_init, _SENTINEL, count=10_000)
+    out = {name: uc.reg_read(getattr(R, f"UC_ARM64_REG_{name.upper()}")) for name in regs}
+    out.update(x29=uc.reg_read(R.UC_ARM64_REG_X29), x30=uc.reg_read(R.UC_ARM64_REG_X30),
+               sp=uc.reg_read(R.UC_ARM64_REG_SP), pc=uc.reg_read(R.UC_ARM64_REG_PC))
+    out["caller_frame"] = bytes(uc.mem_read(sp, len(caller_frame))) == caller_frame
+    return out, calls
+
+
+@pytest.mark.parametrize("dlopen_result", [0x5555_0000, 0], ids=["loaded", "missing_or_failed"])
+def test_the_island_returns_to_ld_so_exactly_as_stock_dt_init_does(hooked, dlopen_result):
+    unicorn, stock, patched = hooked
+    want, stock_calls = _dt_init(unicorn, stock, dlopen_result)
+    got, calls = _dt_init(unicorn, patched, dlopen_result)
+    assert [c["at"] for c in stock_calls] == [0x1836878]
+    assert [c["at"] for c in calls] == [0x1836878, int(cl._layout()["appfw"]["dlopen_stub_va"], 0)]
+    dl = calls[1]
+    assert dl["path"] == b"/usr/lib/pilot.so" and dl["x1"] == 0x102                   # RTLD_NOW | RTLD_GLOBAL
+    assert dl["sp"] % 16 == 0 and dl["sp"] == stock_calls[0]["sp"]                   # aligned, inside DT_INIT's frame
+    island = int(cl._layout()["appfw"]["island"]["va"], 0)
+    assert island <= dl["ret"] < island + 64                                          # returns into the island
+    assert got["pc"] == want["pc"] == _SENTINEL and got["caller_frame"] and want["caller_frame"]
+    for name in ["sp", "x29", "x30", *(f"x{n}" for n in range(19, 29))]:             # all a caller may rely on
+        assert got[name] == want[name], name
+    # x0..x18 are caller-saved; ld.so ignores DT_INIT's result.
+    assert {name for name in want if name.startswith("x") and got[name] != want[name]} <= _CALLER_SAVED
+
+
+def test_the_island_sits_inside_the_executable_segment_it_extends(hooked):
+    import io
+    from elftools.elf.elffile import ELFFile
+    _, stock, patched = hooked
+    lay = cl._layout()
+    segs = [s for s in ELFFile(io.BytesIO(patched)).iter_segments() if s["p_type"] == "PT_LOAD"]
+    first, second = segs[0], segs[1]
+    island = int(lay["appfw"]["island"]["va"], 0)
+    assert first["p_flags"] == 5 and first["p_vaddr"] == 0                           # R+X
+    assert island + lay["island"]["bytes"] == first["p_filesz"] == first["p_memsz"]
+    assert first["p_filesz"] <= second["p_offset"] and first["p_memsz"] <= second["p_vaddr"]
+    assert stock[island:island + lay["island"]["bytes"]] == bytes(lay["island"]["bytes"])  # was zero padding
+
+
+# ---- 7: the built AArch64 loader against the stock 6.02 libraries ----------------------------------------------------
+
+STOCK_ROOTFS = cl.WORKSPACE / "unpacked/BODYDATA-6.02/firmware.tar_unpacked/0700_part_image/dev/nflasha7_unpacked/lib"
+STOCK_GLIBC = ("libc-2.25.so", "libdl-2.25.so", "libpthread-2.25.so")
+
+
+def _elf(data):
+    import io
+    from elftools.elf.elffile import ELFFile
+    return ELFFile(io.BytesIO(data))
+
+
+def _versioned_symbols(elf, defined):
+    """{(name, version)} of the dynamic symbols an ELF defines (exports) or needs (imports)."""
+    names = {}
+    for section_name in (".gnu.version_d", ".gnu.version_r"):
+        section = elf.get_section_by_name(section_name)
+        if not section:
+            continue
+        for entry, aux in section.iter_versions():
+            for item in aux:
+                index = entry["vd_ndx"] if section_name == ".gnu.version_d" else item["vna_other"]
+                names.setdefault(index, item.name)
+    versym = elf.get_section_by_name(".gnu.version")
+    out = set()
+    for i, sym in enumerate(elf.get_section_by_name(".dynsym").iter_symbols()):
+        if not sym.name or (sym["st_shndx"] == "SHN_UNDEF") == defined or sym["st_info"]["bind"] == "STB_LOCAL":
+            continue
+        index = versym.get_symbol(i).entry["ndx"] if versym else 0
+        index = index & 0x7FFF if isinstance(index, int) else 1
+        out.add((sym.name, names.get(index)))
+    return out
+
+
+@pytest.fixture(scope="module")
+def built_native(tmp_path_factory):
+    if not cl.ZIG.is_file():
+        pytest.skip("pinned Zig not available")
+    return cl.compile_native(cl.ZIG, tmp_path_factory.mktemp("native7") / "build")
+
+
+def test_every_import_of_the_loader_and_modules_exists_in_stock_6_02_glibc(built_native):
+    if not all((STOCK_ROOTFS / lib).is_file() for lib in STOCK_GLIBC):
+        pytest.skip(f"stock 6.02 rootfs libraries not at {STOCK_ROOTFS}")
+    exported = set()
+    for lib in STOCK_GLIBC:
+        exported |= _versioned_symbols(_elf((STOCK_ROOTFS / lib).read_bytes()), defined=True)
+    for name, data in [("pilot.so", built_native.loader), *built_native.modules.items()]:
+        missing = {imp for imp in _versioned_symbols(_elf(data), defined=False) if imp not in exported}
+        assert not missing, (name, sorted(missing))
+
+
+def test_the_loader_and_modules_have_no_executable_stack_tls_textrel_or_extra_constructors(built_native):
+    allowed_relocs = {1027, 1026, 1025, 257}          # RELATIVE, JUMP_SLOT, GLOB_DAT, ABS64
+    for name, data in [("pilot.so", built_native.loader), *built_native.modules.items()]:
+        elf = _elf(data)
+        segments = {s["p_type"]: s for s in elf.iter_segments()}
+        assert "PT_GNU_STACK" in segments and not segments["PT_GNU_STACK"]["p_flags"] & 1, name   # no PF_X
+        assert "PT_TLS" not in segments and "PT_INTERP" not in segments, name
+        assert not any(s["p_flags"] & 1 and s["p_flags"] & 2 for s in elf.iter_segments()
+                       if s["p_type"] == "PT_LOAD"), name                                     # no W+X segment
+        tags = {t.entry.d_tag: t.entry.d_val for t in elf.get_section_by_name(".dynamic").iter_tags()}
+        assert not {"DT_TEXTREL", "DT_RPATH", "DT_RUNPATH", "DT_INIT", "DT_FINI"} & set(tags), (name, tags)
+        assert tags.get("DT_FLAGS", 0) & 0x8 and tags.get("DT_FLAGS_1", 0) & 0x1, name     # BIND_NOW: no lazy PLT
+        constructors = tags.get("DT_INIT_ARRAYSZ", 0) // 8
+        assert constructors == (1 if name == "pilot.so" else 0), (name, constructors)        # pilot_constructor only
+        from elftools.elf.relocation import RelocationSection
+        kinds = {r["r_info_type"] for s in elf.iter_sections() if isinstance(s, RelocationSection)
+                 for r in s.iter_relocations()}
+        assert kinds <= allowed_relocs, (name, kinds)
+
+
+def test_stock_appfw_already_loads_every_library_the_loader_needs(built_native):
+    if not cl.APPFW.is_file():
+        pytest.skip("unpacked stock appFw.so not available")
+    appfw = {t.needed for t in _elf(cl.APPFW.read_bytes()).get_section_by_name(".dynamic").iter_tags()
+             if t.entry.d_tag == "DT_NEEDED"}
+    loader = {t.needed for t in _elf(built_native.loader).get_section_by_name(".dynamic").iter_tags()
+              if t.entry.d_tag == "DT_NEEDED"}
+    assert loader <= appfw, loader - appfw         # no libpthread or libdl arrives late through dlopen
