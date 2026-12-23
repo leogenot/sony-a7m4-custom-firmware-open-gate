@@ -1,0 +1,456 @@
+"""Card loader hardening bench: the failures a real A7 IV would otherwise show first (power cuts, full, locked,
+pulled and swapped cards, late mounts, hostile files, patch_set faults), replayed on the host under AddressSanitizer
+and UBSan.
+
+Run the whole bench with one command (docs in methods/15-card-loader/README.en.md, "Hardening bench"):
+
+    python -m pytest tests/test_card_loader.py tests/test_card_loader_hardening.py
+
+The host simulation needs only a C compiler. Tests that need the pinned Zig, Unicorn or the stock 6.02 firmware skip
+cleanly without them. CL_NATIVE_DIR points the bench at another copy of native/card-loader (tests/card_loader_mutants.py
+uses it to show each test can fail).
+"""
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import test_card_loader as cl
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = Path(os.environ.get("CL_NATIVE_DIR", ROOT / "native/card-loader"))
+CUT = 86                                   # card_loader_emu.c's power-cut exit status
+SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-g"]
+SAN_ENV = {"ASAN_OPTIONS": "detect_leaks=0:abort_on_error=0:exitcode=66", "UBSAN_OPTIONS": "halt_on_error=1"}
+needs_cc = cl.needs_cc
+
+
+def _build_emu(work, rounds=3, extra=()):
+    stage = work / "stage"
+    stage.mkdir(parents=True)
+    out = work / "emu"
+    cl._compile(["-std=c11", "-DPILOT_PORT_SYNC", "-DPILOT_PORT_META_SCAN", f'-DPILOT_PORT_STAGE_ROOT="{stage}"',
+                 f"-DPILOT_PORT_POLL_ROUNDS={rounds}u", "-DPILOT_PORT_POLL_INTERVAL_NS=1000000l",
+                 "-DPILOT_PORT_INITIAL_DELAY_NS=0l", "-DPILOT_PORT_MOUNT_RETRY_NS=0l", "-O1", "-Wall", "-Wextra",
+                 "-Werror", "-Wno-unused-parameter", *SANITIZE, *extra, "-I", str(NATIVE),
+                 *[str(NATIVE / s) for s in cl.HOST_SRC], str(cl.EMU_SRC), "-o", str(out)])
+    return out
+
+
+@pytest.fixture(scope="module")
+def emu(tmp_path_factory):
+    """The loader under ASan and UBSan, against the fault-injecting Fsys shims."""
+    if not cl.CC:
+        pytest.skip("no C compiler")
+    return _build_emu(tmp_path_factory.mktemp("emu_san"))
+
+
+def _run(emu, drives, **env):
+    specs = [f"{letter}={path}" for letter, path in sorted(drives.items())]
+    done = subprocess.run([str(emu), *specs], capture_output=True, text=True, timeout=60,
+                          env={"PATH": "/usr/bin:/bin", **SAN_ENV, **{k: str(v) for k, v in env.items()}})
+    assert "Sanitizer" not in done.stderr and "runtime error" not in done.stderr, done.stderr[-4000:]
+    return done
+
+
+def _stats(done):
+    match = re.search(r"emu calls=(\d+) events=(\d+) mount_calls=(\d+)", done.stderr)
+    assert match, done.stderr
+    return {"calls": int(match[1]), "events": int(match[2]), "mount_calls": int(match[3])}
+
+
+def _journal(path):
+    return [line.split(" ", 1) for line in path.read_text().splitlines()] if path.is_file() else []
+
+
+# A module whose init checks the guard rule from inside: its own fuse.log must end in a durable ARMED record while it
+# runs. It writes the verdict outside the card (EMU_PROBE_DIR) so a failing card can't hide it.
+_PROBE_INIT = r'''
+PilotStatus pilot_module_init(const PilotApi *a) {
+    const char *card = getenv("EMU_CARD_DIR"), *probe = getenv("EMU_PROBE_DIR");
+    char path[1024], tail[256] = {0};
+    snprintf(path, sizeof path, "%s/pilot/state/%s/fuse.log", card, ID);
+    FILE *fuse = fopen(path, "rb");
+    size_t used = 0;
+    if (fuse) {
+        fseek(fuse, 0, SEEK_END);
+        long end = ftell(fuse);
+        fseek(fuse, end > 200 ? end - 200 : 0, SEEK_SET);
+        used = fread(tail, 1, sizeof tail - 1, fuse);
+        fclose(fuse);
+    }
+    const char *last = used ? tail + used - 1 : tail;
+    int armed = used && *last == '\n';
+    if (armed) {
+        while (last > tail && last[-1] != '\n') --last;
+        armed = strncmp(last, "PILOT_FUSE state=ARMED ", 23) == 0;
+    }
+    mkdir(probe, 0755);
+    snprintf(path, sizeof path, "%s/%s", probe, ID);
+    FILE *out = fopen(path, "a");
+    if (out) { fputs(armed ? "armed\n" : "NOT_ARMED\n", out); fclose(out); }
+    a->mlog->print(a->mlog, "ran");
+    return PILOT_STATUS_OK;
+}
+'''
+
+
+_BUILT = {}
+
+
+def _module(tmp_path, card, filename, body):
+    """cl._module, compiled once per (file name, body) and copied after that."""
+    key = (filename, body)
+    if key not in _BUILT:
+        _BUILT[key] = cl._module(tmp_path, tmp_path / "build_cache", filename, body).read_bytes()
+    target = card / "pilot" / filename
+    target.write_bytes(_BUILT[key])
+    return target
+
+
+def _probe_module(tmp_path, card, ident):
+    return _module(tmp_path, card, f"{ident}.so", f'#include <sys/stat.h>\n#define ID "{ident}"\n' + _PROBE_INIT)
+
+
+def _probe_card(tmp_path, idents=("a_one", "b_two", "c_three"), name="card"):
+    card = cl._card(tmp_path, name)
+    for ident in idents:
+        _probe_module(tmp_path, card, ident)
+    return card
+
+
+def _probe_verdicts(probe):
+    return {p.name: p.read_text().split() for p in probe.iterdir()} if probe.is_dir() else {}
+
+
+def _open_window(card, ident):
+    """True when fuse.log says the camera may have died inside this module's window: its last record is ARMED, or
+    the file ends in a torn record (docs/card-layout.md, Crash guard)."""
+    path = card / "pilot/state" / ident / "fuse.log"
+    data = path.read_bytes() if path.is_file() else b""
+    if not data:
+        return False
+    if not data.endswith(b"\n"):
+        return True
+    return data.splitlines()[-1].startswith(b"PILOT_FUSE state=ARMED ")
+
+
+def _quarantined(card):
+    return {ident for ident, (result, rest) in cl._results(card).items()
+            if result == "skipped" and "reason=quarantined" in rest}
+
+
+def _assert_only_pilot_writes(journal, drive="B"):
+    stray = [(kind, path) for kind, path in journal if not path.startswith(f"{drive}:/pilot/")]
+    assert not stray, stray
+
+
+# ---- 1 and 2: a power cut at every card write -------------------------------------------------------------------
+
+IDS = ("a_one", "b_two", "c_three")
+
+
+def _cut_sweep(emu, tmp_path, template, mode):
+    """Cuts power at each card event of one boot of `template`, boots again cleanly, and checks the crash guard."""
+    clean = tmp_path / "clean"
+    shutil.copytree(template, clean)
+    events = _stats(_run(emu, {"B": clean}, EMU_CARD_DIR=clean, EMU_PROBE_DIR=tmp_path / "p0"))["events"]
+    assert events > 10 and _probe_verdicts(tmp_path / "p0") == {i: ["armed"] for i in IDS}
+    for n in range(1, events + 1):
+        card, probe, journal = tmp_path / f"cut{n}", tmp_path / f"probe{n}", tmp_path / f"journal{n}"
+        shutil.copytree(template, card)
+        env = dict(EMU_CARD_DIR=card, EMU_PROBE_DIR=probe, EMU_JOURNAL=journal)
+        done = _run(emu, {"B": card}, EMU_CUT_EVENT=n, EMU_CUT_MODE=mode, **env)
+        assert done.returncode == CUT, (n, done.returncode, done.stderr[-2000:])
+        _assert_only_pilot_writes(_journal(journal))
+        fuse_writes = [path for kind, path in _journal(journal) if path.endswith("/fuse.log")]
+        window = {ident for ident in IDS if _open_window(card, ident)}
+        assert len(window) <= 1, (n, window)
+        # Only the module that wrote the last guard record before the cut can be left open.
+        for ident in window:
+            assert fuse_writes and fuse_writes[-1] == f"B:/pilot/state/{ident}/fuse.log", (n, fuse_writes, window)
+        cut_path = _journal(journal)[-1][1]
+
+        done = _run(emu, {"B": card}, **env)
+        assert done.returncode == 0, (n, done.stderr[-2000:])
+        assert _quarantined(card) == window, (n, cut_path)
+        results = cl._results(card)
+        assert {i for i in IDS if results.get(i, ("",))[0] == "loaded"} == set(IDS) - window, (n, results)
+        assert all(v == ["armed"] * len(v) for v in _probe_verdicts(probe).values()), (n, _probe_verdicts(probe))
+        loader = dict(line.split("=", 1) for line in (card / "pilot/loader.txt").read_text().splitlines())
+        assert loader["drive"] == "B" and loader["abi"] == "3", (n, loader)
+        _assert_only_pilot_writes(_journal(journal))
+
+
+@needs_cc
+@pytest.mark.parametrize("mode", ["before", "torn", "after"])
+def test_a_power_cut_at_any_card_write_of_a_first_boot_quarantines_at_most_the_open_module(emu, tmp_path, mode):
+    _cut_sweep(emu, tmp_path, _probe_card(tmp_path), mode)
+
+
+@needs_cc
+@pytest.mark.parametrize("mode", ["before", "torn", "after"])
+def test_a_power_cut_at_any_card_write_of_a_later_boot_quarantines_at_most_the_open_module(emu, tmp_path, mode):
+    template = _probe_card(tmp_path)
+    assert _run(emu, {"B": template}, EMU_CARD_DIR=template, EMU_PROBE_DIR=tmp_path / "first").returncode == 0
+    shutil.rmtree(tmp_path / "first")
+    _cut_sweep(emu, tmp_path, template, mode)
+
+
+@needs_cc
+def test_a_crash_at_each_start_up_stage_quarantines_only_that_module(emu, tmp_path):
+    """A power cut before every Fsys call of a boot (list, read, guard, ARMED, init's writes, COMPLETE, log)."""
+    template = _probe_card(tmp_path)
+    calls = _stats(_run(emu, {"B": shutil.copytree(template, tmp_path / "c0")}, EMU_CARD_DIR=tmp_path / "c0",
+                        EMU_PROBE_DIR=tmp_path / "p0"))["calls"]
+    for n in range(1, calls + 1):
+        card, probe = tmp_path / f"c{n}", tmp_path / f"p{n}"
+        shutil.copytree(template, card)
+        env = dict(EMU_CARD_DIR=card, EMU_PROBE_DIR=probe)
+        assert _run(emu, {"B": card}, EMU_CUT_CALL=n, **env).returncode == CUT
+        window = {ident for ident in IDS if _open_window(card, ident)}
+        assert len(window) <= 1
+        assert _run(emu, {"B": card}, **env).returncode == 0
+        assert _quarantined(card) == window, n
+        assert {i for i, (r, _) in cl._results(card).items() if r == "loaded"} == set(IDS) - window
+
+
+@needs_cc
+@pytest.mark.parametrize("module_crash", ["constructor", "init"])
+def test_a_module_that_dies_in_dlopen_or_init_is_the_only_one_quarantined(emu, tmp_path, module_crash):
+    card = _probe_card(tmp_path, ("a_one", "c_three"))
+    body = ("__attribute__((constructor)) static void boom(void) { _exit(7); }\n" + cl._LOG_INIT
+            if module_crash == "constructor" else cl._CRASH_INIT)
+    cl._module(tmp_path, card, "b_dies.so", body)
+    env = dict(EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / "probe")
+    assert _run(emu, {"B": card}, **env).returncode == 7
+    assert _run(emu, {"B": card}, **env).returncode == 0
+    assert _quarantined(card) == {"b_dies"}
+    assert {i for i, (r, _) in cl._results(card).items() if r == "loaded"} == {"a_one", "c_three"}
+
+
+# ---- 2: torn, truncated and missing guard files --------------------------------------------------------------------
+
+_HISTORY = ("PILOT_FUSE state=ARMED retry=- so=0123456789abcdef\n"
+            "PILOT_FUSE state=COMPLETE retry=- so=0123456789abcdef\n").encode()
+
+
+@needs_cc
+def test_a_fuse_log_cut_at_every_byte_loads_only_when_its_last_record_is_complete(emu, tmp_path):
+    for cut in range(len(_HISTORY) + 1):
+        card = _probe_card(tmp_path, ("solo",), name=f"card{cut}")
+        fuse = card / "pilot/state/solo/fuse.log"
+        fuse.parent.mkdir(parents=True)
+        fuse.write_bytes(_HISTORY[:cut])
+        assert _run(emu, {"B": card}, EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / f"p{cut}").returncode == 0
+        result = cl._results(card)["solo"]
+        complete = cut == 0 or _HISTORY[:cut].endswith(b"COMPLETE retry=- so=0123456789abcdef\n")
+        assert (result[0] == "loaded") == complete, (cut, result)
+        if not complete:
+            assert result[0] == "skipped" and "reason=quarantined" in result[1], (cut, result)
+
+
+@needs_cc
+@pytest.mark.parametrize("fuse, retry", [
+    (b"\0" * 300, None),
+    (b"x" * 5000 + b"\n", None),
+    (b"PILOT_FUSE state=COMPLETE retry=- so=0123456789abcdef\r\n", None),
+    (b"PILOT_FUSE state=COMPLETE retry=- so=0123456789abcdef\n\n", None),
+    (b"PILOT_FUSE state=COMPLETE retry=" + b"f" * 200 + b" so=0123456789abcdef\n", None),
+    (b"PILOT_FUSE state=TRIPPED retry=- so=0123456789abcdef\n", b"0123456789abcdef" * 8),
+    (b"PILOT_FUSE state=TRIPPED retry=- so=0123456789abcdef\n", b"\xff\xfe0123456789abcdef"),
+    (b"PILOT_FUSE state=TRIPPED retry=- so=0123456789abcdef\n", b""),
+    ("dir", None),
+    (b"PILOT_FUSE state=TRIPPED retry=- so=0123456789abcdef\n", "dir"),
+])
+def test_damaged_guard_files_never_crash_and_never_load_a_quarantined_module(emu, tmp_path, fuse, retry):
+    card = _probe_card(tmp_path, ("solo", "zz_ok"))
+    state = card / "pilot/state/solo"
+    state.mkdir(parents=True)
+    if fuse == "dir":
+        (state / "fuse.log").mkdir()
+    else:
+        (state / "fuse.log").write_bytes(fuse)
+    if retry == "dir":
+        (state / "retry").mkdir()
+    elif retry is not None:
+        (state / "retry").write_bytes(retry)
+    assert _run(emu, {"B": card}, EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / "probe").returncode == 0
+    results = cl._results(card)
+    assert results["zz_ok"][0] == "loaded"
+    tail = fuse.rstrip(b"\r\n").splitlines()[-1] if isinstance(fuse, bytes) and fuse.strip(b"\0\r\n") else b""
+    if fuse != "dir" and tail.startswith(b"PILOT_FUSE state=COMPLETE retry=- so=") and fuse.endswith(b"\n") \
+            and not fuse.endswith(b"\n\n") and len(tail) < 100:
+        assert results["solo"][0] == "loaded"
+    else:
+        assert results["solo"][0] == "skipped", results["solo"]
+
+
+# ---- 2: a full, write-protected, pulled or swapped card --------------------------------------------------------------
+
+@needs_cc
+def test_a_full_card_never_runs_a_module_without_a_durable_armed_record(emu, tmp_path):
+    template = _probe_card(tmp_path)
+    for budget in [0, 1, 40, 100, 200, 300, 400, 500, 700, 900, 1200, 1600, 2400]:
+        card, probe = tmp_path / f"full{budget}", tmp_path / f"probe{budget}"
+        shutil.copytree(template, card)
+        env = dict(EMU_CARD_DIR=card, EMU_PROBE_DIR=probe)
+        assert _run(emu, {"B": card}, EMU_CARD_BYTES=budget, **env).returncode == 0
+        verdicts = _probe_verdicts(probe)
+        assert all(v == ["armed"] for v in verdicts.values()), (budget, verdicts)
+        assert _run(emu, {"B": card}, **env).returncode == 0       # space freed: next boot is sane
+        assert len(_quarantined(card)) <= 1, (budget, cl._results(card))
+
+
+@needs_cc
+def test_a_write_protected_card_is_left_untouched_and_runs_no_module(emu, tmp_path):
+    card = _probe_card(tmp_path)
+    before = cl._tree(card)
+    probe = tmp_path / "probe"
+    assert _run(emu, {"B": card}, EMU_READONLY=1, EMU_CARD_DIR=card, EMU_PROBE_DIR=probe).returncode == 0
+    assert cl._tree(card) == before
+    assert _probe_verdicts(probe) == {}
+
+
+@needs_cc
+def test_a_card_pulled_at_any_moment_of_boot_never_hangs_or_runs_an_unguarded_module(emu, tmp_path):
+    template = _probe_card(tmp_path)
+    calls = _stats(_run(emu, {"B": shutil.copytree(template, tmp_path / "c0")}, EMU_CARD_DIR=tmp_path / "c0",
+                        EMU_PROBE_DIR=tmp_path / "p0"))["calls"]
+    for n in range(1, calls + 1):
+        card, probe = tmp_path / f"c{n}", tmp_path / f"p{n}"
+        shutil.copytree(template, card)
+        env = dict(EMU_CARD_DIR=card, EMU_PROBE_DIR=probe)
+        assert _run(emu, {"B": card}, EMU_PULL_CALL=n, **env).returncode == 0, n
+        assert all(v == ["armed"] for v in _probe_verdicts(probe).values()), n
+        window = {ident for ident in IDS if _open_window(card, ident)}
+        assert _run(emu, {"B": card}, **env).returncode == 0      # the card goes back in
+        assert _quarantined(card) == window and len(window) <= 1, n
+
+
+@needs_cc
+@pytest.mark.xfail(strict=True, reason="defect: the module-folder helper creates X:/pilot on a swapped card")
+def test_a_card_swapped_mid_boot_for_a_plain_card_is_never_written(emu, tmp_path):
+    template = _probe_card(tmp_path)
+    plain_template = tmp_path / "plain"
+    (plain_template / "DCIM/100MSDCF").mkdir(parents=True)
+    (plain_template / "DCIM/100MSDCF/DSC00001.JPG").write_bytes(b"\xff\xd8 photo")
+    calls = _stats(_run(emu, {"B": shutil.copytree(template, tmp_path / "c0")}, EMU_CARD_DIR=tmp_path / "c0",
+                        EMU_PROBE_DIR=tmp_path / "p0"))["calls"]
+    for n in range(1, calls + 1):
+        card, plain, journal = tmp_path / f"c{n}", tmp_path / f"plain{n}", tmp_path / f"j{n}"
+        shutil.copytree(template, card)
+        shutil.copytree(plain_template, plain)
+        done = _run(emu, {"B": card}, EMU_SWAP_CALL=n, EMU_SWAP_DIR=plain, EMU_CARD_DIR=card,
+                    EMU_PROBE_DIR=tmp_path / f"p{n}", EMU_JOURNAL=journal)
+        assert done.returncode == 0, n
+        assert cl._tree(plain) == cl._tree(plain_template), (n, sorted(cl._tree(plain)))
+
+
+# ---- 3: hostile files -------------------------------------------------------------------------------------------------
+
+@needs_cc
+@pytest.mark.xfail(strict=True, reason="defect: names of 64 bytes or more are dropped without a log line")
+def test_odd_long_and_non_ascii_file_names_are_skipped_out_loud(emu, tmp_path):
+    card = _probe_card(tmp_path, ("ok",))
+    names = ["é.so", "日本語.so", "has space.so", ".so", "a.so.so", "dot.in.name.so", "x" * 31 + ".so",
+             "y" * 32 + ".so", "z" * 59 + ".so", "w" * 60 + ".so", "v" * 120 + ".so", "u" * 251 + ".so",
+             "tab\tname.so", "-dash.so", "_under.so"]
+    for name in names:
+        (card / "pilot" / name).write_bytes(b"not a module")
+    assert _run(emu, {"B": card}, EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / "probe").returncode == 0
+    lines = cl._boot_lines(card)
+    results = cl._results(card)
+    assert results["ok"][0] == "loaded"
+    for name in names:
+        stem = name[:-3].lower()
+        valid = re.fullmatch(r"[a-z0-9_-]{1,31}", stem) is not None
+        if valid:
+            assert results[stem] == ("skipped", "reason=meta_missing"), name
+        else:                                   # every refused name leaves a trace, however long
+            assert any(line.startswith("file=") and "reason=bad_name" in line and name[:40] in line
+                       for line in lines), name
+
+
+@needs_cc
+def test_zero_length_and_truncated_module_files_are_refused_before_dlopen(emu, tmp_path):
+    card = _probe_card(tmp_path, ("ok",))
+    (card / "pilot/empty.so").write_bytes(b"")
+    good = cl._module(tmp_path, card, "cut.so", cl._LOG_INIT).read_bytes()
+    (card / "pilot/cut.so").write_bytes(good[:200])
+    assert _run(emu, {"B": card}, EMU_CARD_DIR=card, EMU_PROBE_DIR=tmp_path / "probe").returncode == 0
+    results = cl._results(card)
+    assert results["empty"] == ("skipped", "reason=meta_missing")
+    assert results["cut"][0] in ("skipped", "failed")
+    assert results["ok"][0] == "loaded"
+
+
+_PAD = "__attribute__((used)) static const unsigned char pad[{size}] = {{1}};\n"
+
+
+@needs_cc
+def test_the_8_mib_total_skips_only_the_modules_past_it(emu, tmp_path):
+    card = _probe_card(tmp_path, ())
+    for ident in ("m1", "m2", "m3", "m4", "m5"):
+        cl._module(tmp_path, card, f"{ident}.so", _PAD.format(size=1_900_000) + cl._LOG_INIT)
+    cl._module(tmp_path, card, "m6.so", cl._LOG_INIT)            # small: still fits after m5 is refused
+    assert sum((card / f"pilot/m{i}.so").stat().st_size for i in range(1, 6)) > 8 * 1024 * 1024
+    assert _run(emu, {"B": card}).returncode == 0
+    results = cl._results(card)
+    assert [results[f"m{i}"][0] for i in range(1, 7)] == ["loaded"] * 4 + ["skipped", "loaded"]
+    assert results["m5"] == ("skipped", "reason=too_big")
+
+
+# ---- 4: no card, late cards, the disable marker ---------------------------------------------------------------------
+
+@needs_cc
+def test_no_card_polls_a_bounded_window_and_writes_nothing(emu, tmp_path):
+    done = _run(emu, {})
+    assert done.returncode == 0 and _stats(done)["mount_calls"] == 3      # PILOT_PORT_POLL_ROUNDS in this build
+    port = (NATIVE / "pilot_port.h").read_text()
+    value = lambda name: int(re.search(rf"#define {name} (\d+)", port)[1])  # noqa: E731
+    seconds = (value("PILOT_PORT_INITIAL_DELAY_NS") + value("PILOT_PORT_POLL_ROUNDS") *
+               value("PILOT_PORT_POLL_INTERVAL_NS")) / 1e9
+    assert seconds <= 61, seconds                                        # the camera build gives up after ~60 s
+
+
+@needs_cc
+@pytest.mark.parametrize("round_, loads", [(1, True), (3, True), (4, False), (0, False)])
+def test_a_card_that_mounts_late_or_never(emu, tmp_path, round_, loads):
+    card = _probe_card(tmp_path, ("ok",))
+    before = cl._tree(card)
+    journal = tmp_path / "journal"
+    done = _run(emu, {"B": card}, EMU_MOUNT_ROUND=round_, EMU_JOURNAL=journal, EMU_CARD_DIR=card,
+                EMU_PROBE_DIR=tmp_path / "probe")
+    assert done.returncode == 0 and _stats(done)["mount_calls"] == (round_ if loads else 3)
+    if loads:
+        assert cl._results(card)["ok"][0] == "loaded"
+        _assert_only_pilot_writes(_journal(journal))
+    else:
+        assert cl._tree(card) == before and not _journal(journal)
+
+
+@needs_cc
+def test_two_cards_where_only_the_late_one_has_pilot(emu, tmp_path):
+    plain = tmp_path / "plain"
+    (plain / "DCIM").mkdir(parents=True)
+    card = _probe_card(tmp_path, ("ok",))
+    journal = tmp_path / "journal"
+    assert _run(emu, {"B": plain, "C": card}, EMU_JOURNAL=journal, EMU_CARD_DIR=card,
+                EMU_PROBE_DIR=tmp_path / "probe").returncode == 0
+    assert cl._tree(plain) == {"DCIM": None}
+    _assert_only_pilot_writes(_journal(journal), drive="C")
+
+
+@needs_cc
+@pytest.mark.parametrize("marker", ["file", "dir"])
+def test_the_disable_marker_runs_no_module_and_touches_no_guard(emu, tmp_path, marker):
+    card = _probe_card(tmp_path)
+    (card / "pilot/disable").mkdir() if marker == "dir" else (card / "pilot/disable").write_bytes(b"")
+    journal, probe = tmp_path / "journal", tmp_path / "probe"
+    assert _run(emu, {"B": card}, EMU_JOURNAL=journal, EMU_CARD_DIR=card, EMU_PROBE_DIR=probe).returncode == 0
+    assert _probe_verdicts(probe) == {} and not (card / "pilot/state").exists()
+    assert {path for _, path in _journal(journal)} <= {"B:/pilot/log.txt", "B:/pilot/loader.txt"}
