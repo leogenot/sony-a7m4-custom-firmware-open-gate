@@ -50,7 +50,10 @@ def run_protocol(session, folder, evidence, *, sleep=time.sleep, clock=time.mono
     before_sha256 == source) and returns True to write COMMIT or False to stop.
     Either stop returns the report with outcome 'STOPPED_BEFORE_COMMIT' and
     commit_attempts == 0; the worker's COMMIT-token deadline then expires and it
-    exits having written nothing."""
+    exits having written nothing. With neither set, the committing path is
+    unchanged apart from a commit_confirmed=True flag on the report; the
+    prepared_intent.json record and the confirm call happen only when a gate is
+    in play, so the default path gains no new pre-COMMIT I/O."""
     folder = local_path(folder)
     meta = validate(folder)
     evidence = local_path(evidence)
@@ -105,11 +108,12 @@ def run_protocol(session, folder, evidence, *, sleep=time.sleep, clock=time.mono
         prepared = decode(poll('prepared', RESULT.size), meta)
         require(prepared['phase'] == 3 and prepared['error'] == 0 and (prepared['flags'] == 31) and (prepared['write_calls'] == 0) and (prepared['before_sha256'] == meta['source_sha256']) and all((prepared[k] == ready[k] for k in ('euid', 'pid', 'ppid', 'loader_pid', 'cleanup'))), 'Prepared body/source/staging contract failed')
         report['prepared'] = prepared
-        report['state'] = 'PREPARED_AWAITING_CONFIRM'
-        save_json(evidence / 'prepared_intent.json', report)
         proceed = not dry_run
-        if proceed and confirm is not None:
-            proceed = bool(confirm(json.loads(json.dumps(report))))
+        if dry_run or confirm is not None:
+            report['state'] = 'PREPARED_AWAITING_CONFIRM'
+            save_json(evidence / 'prepared_intent.json', report)
+            if proceed and confirm is not None:
+                proceed = bool(confirm(json.loads(json.dumps(report))))
         report['commit_confirmed'] = proceed
         if not proceed:
             report['state'] = 'STOPPED_BEFORE_COMMIT'
