@@ -124,14 +124,19 @@ python -m pytest tests/test_card_loader.py tests/test_card_loader_hardening.py
   before any Fsys call, and a card swapped for a plain one (which is never written);
 - odd, long and non-ASCII file names, empty and truncated modules, the 8 MiB total, no card, a card that mounts late
   or never, two cards, and `disable` as a file or a folder;
+- a retry token clears exactly one crash: not again after a power cut that tears fuse.log, and not when it was
+  written while the module was still healthy;
 - `tests/native/card_loader_units.c`: mutation fuzzing of the FILEINFO, `.pilot.meta`, fuse.log and retry readers,
   random patch sets, and every protect-failure pattern over a three-patch set;
 - the island run under Unicorn inside stock `appFw.so`'s own `DT_INIT` (registers, stack and the caller's frame match
   stock with dlopen succeeding or failing), the built ELFs' imports against 6.02's own glibc, no executable stack or
-  extra constructor, the constructor's timing and errno, the loader's stack use, and the built package diffed
-  against stock byte by byte.
+  extra constructor, the constructor's timing and errno, the loader's stack use, the full `dc cvau`, `dsb ish`,
+  `ic ivau`, `dsb ish`, `isb` sequence after a patch, and the built package diffed against stock byte by byte.
 
-`python tests/card_loader_mutants.py` breaks the loader 20 ways and shows each hardening test fails on at least one.
+The build links every shared object with `-z defs`, so a module that needs a symbol nothing provides fails to build
+instead of failing dlopen on the camera.
+
+`python tests/card_loader_mutants.py` breaks the loader 22 ways and shows each hardening test fails on at least one.
 
 **Not tested: the camera.** Nothing in this method touches hardware. Still to record on the first camera session: the
 raw `Fsys_FindFirst`/`FindNext` statuses and FILEINFO layout (read from appFw.so's own code, not yet run), the

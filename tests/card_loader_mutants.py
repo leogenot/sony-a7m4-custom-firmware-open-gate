@@ -37,11 +37,10 @@ MUTANTS = {
     "M05": ("pilot_api.c", "    PilotStatus status = pilot_fuse_append(&module->fuse, PILOT_FUSE_STATE_ARMED);",
             "    PilotStatus status = PILOT_STATUS_OK;",
             "module code runs without an ARMED record", "power_cut or each_start_up or dies_in"),
-    "M06": ("pilot_fuse.c", "        fuse->needs_newline = 1;   /* a torn append: the next record starts a new line */\n"
-            "        return PILOT_STATUS_OK;    /* latest stays INVALID */",
-            "        fuse->needs_newline = 1;\n        *latest_out = PILOT_FUSE_STATE_NONE;\n"
-            "        return PILOT_STATUS_OK;",
-            "a torn record reads as no record", "cut_at_every_byte or damaged_guard or guard_file_readers"),
+    "M06": ("pilot_fuse.c", "        if (newest) *latest_out = state;",
+            "        if (newest) *latest_out = state == PILOT_FUSE_STATE_INVALID ? PILOT_FUSE_STATE_NONE : state;",
+            "a torn or unreadable last record reads as no record",
+            "cut_at_every_byte or damaged_guard or guard_file_readers"),
     "M07": ("pilot_modules.c", "    if (latest == PILOT_FUSE_STATE_ARMED) {", "    if (0) {",
             "a crash in a guarded window is never tripped", "each_start_up or dies_in or later_boot"),
     "M08": ("pilot_memory.c", "        if (write_site(&sites[count], patches[count].expected,\n"
@@ -81,6 +80,11 @@ MUTANTS = {
             "    PilotStatus status = work(context);", "guard->run runs work unguarded", "arrives"),
     "M20": ("pilot_fsys.c", "    char line[768];", "    char line[8192];",
             "a loader frame grows past 4 KiB", "thread_s_stack"),
+    "M21": ("pilot_fuse.c", "        if (!line_start) return PILOT_STATUS_OK;\n        line_end = line_start - 1;",
+            "        return PILOT_STATUS_OK;",
+            "a torn last record forgets the spent retry token", "used_retry_token"),
+    "M22": ("pilot_modules.c", "        if (token[0]) memcpy(fuse->token, token, sizeof(fuse->token));\n", "",
+            "a retry token written while healthy stays unspent", "written_while_healthy"),
 }
 
 # Checks that build from the pinned sources (their failure was shown by mutating the built bytes instead):
@@ -89,6 +93,8 @@ ARTIFACT_MUTANTS = {
               "path address shifted, or sp moved before the call: each fails test_the_island_returns_to_ld_so_...",
     "elf": "the import check with libpthread left out of the stock export set fails; the stack check fails on a "
            "loader whose PT_GNU_STACK is flipped to RWX; the NEEDED check fails on an appFw.so without libdl.so.2",
+    "barrier": "test_the_loader_publishes_patched_code_with_the_full_cache_barrier_sequence failed on the build "
+               "that still used Zig 0.15.2's __clear_cache (commit 2cb1334, a strict xfail)",
     "package": "a flipped TAR header byte in the built plaintext fails test_build_every_plaintext_byte_...",
 }
 
@@ -142,7 +148,8 @@ def main(argv):
                     "test_the_island_sits_inside_the_executable_segment_it_extends",
                     "test_every_import_of_the_loader_and_modules_exists_in_stock_6_02_glibc",
                     "test_the_loader_and_modules_have_no_executable_stack_tls_textrel_or_extra_constructors",
-                    "test_stock_appfw_already_loads_every_library_the_loader_needs"}
+                    "test_stock_appfw_already_loads_every_library_the_loader_needs",
+                    "test_the_loader_publishes_patched_code_with_the_full_cache_barrier_sequence"}
         never = sorted(hardening_tests(sys.executable) - caught - artifact)
         print("tests no mutant failed:", ", ".join(never) or "none")
         bad += len(never)
