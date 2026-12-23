@@ -939,7 +939,6 @@ def test_a_used_retry_token_never_buys_another_crash_whatever_the_power_cut(emu,
 
 
 @needs_cc
-@pytest.mark.xfail(strict=True, reason="defect: a token written while the module is healthy pre-authorises a retry")
 @pytest.mark.parametrize("history", ["complete", "no_fuse_log"])
 def test_a_retry_token_written_while_healthy_does_not_buy_a_second_crash(emu, tmp_path, history):
     card = _flaky_card(tmp_path)

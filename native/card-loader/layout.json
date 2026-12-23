@@ -63,7 +63,7 @@
   "pilot_cp_mem.c": "39254432a6c1f18b610f81b542842d668241461b0f2c155c63275b9a7456bb04",
   "pilot_module_dir.c": "140b87af73f5d7ca1b3f3e078f1f8777db5db0534de4432fae6b811a617d3283",
   "pilot_module_files.c": "64a69452c0fb52cdcc8b0e16e98351c036256cab3114a31517d90f7c5faf2b13",
-  "pilot_modules.c": "6ddde477ca1e49123f1d007230a7c17a0c65f385feac22584209a2e048954dce",
+  "pilot_modules.c": "1ae4dc3114806f65225c0ddc75c7e26fcbb237d4a278fa1098e7718418dd3452",
   "modules/hello/hello.c": "dfb44486ecd599c794ce80a0dc2d4e54f4cfbf0c9383a9251d6c8d722dae8179",
   "modules/probe/probe.c": "3305d3a0a9bfa26d17e326104ad05d2e77732831e0d689c2384802c00053b67b"
  },
@@ -74,8 +74,8 @@
  },
  "loader": {
   "path": "/usr/lib/pilot.so",
-  "bytes": 32864,
-  "sha256": "d357044d4ae84f925679e5d7f6ebf882acf59218d79cede6f80bbb3dca7b6cab"
+  "bytes": 32896,
+  "sha256": "6d71a1a2c2648cabbcd666afe4e946ed116284533246a79b3bcae4d4bad97567"
  },
  "modules": {
   "hello.so": {

@@ -176,11 +176,15 @@ static const char *check_guard(struct pilot_fuse *fuse, const char *id, uint64_t
         latest = PILOT_FUSE_STATE_TRIPPED;
         snprintf(fuse_note, sizeof(fuse_note), " fuse=tripped");
     }
-    if (latest != PILOT_FUSE_STATE_TRIPPED && latest != PILOT_FUSE_STATE_INVALID)
-        return 0;
-
     char token[PILOT_TOKEN_CHARS + 1];
-    if (pilot_fuse_read_retry(id, token) != PILOT_STATUS_OK)
+    PilotStatus retry = pilot_fuse_read_retry(id, token);
+    if (latest != PILOT_FUSE_STATE_TRIPPED && latest != PILOT_FUSE_STATE_INVALID) {
+        /* Not quarantined: a token written now is carried into this boot's records (the
+         * ARMED before dlopen), so it can't clear the next crash. */
+        if (token[0]) memcpy(fuse->token, token, sizeof(fuse->token));
+        return 0;
+    }
+    if (retry != PILOT_STATUS_OK)
         snprintf(fuse_note, sizeof(fuse_note), " retry=invalid");
     if (!token[0] || strcmp(token, fuse->token) == 0) return "quarantined";
     /* A fresh token: record it, so the same token can't clear a later crash. */
