@@ -347,7 +347,7 @@ PilotStatus pilot_fsys_list(const struct pilot_fsys_api *api,
                         PILOT_PORT_FILEINFO_DIRECTORY;
         if (!directory && length &&
             length < sizeof(((struct pilot_dir_entry *)0)->name) &&
-            !name[length]) {
+            (const unsigned char *)name + length < end && !name[length]) {
             struct pilot_dir_entry entry;
             memcpy(entry.name, name, length);
             entry.name[length] = '\0';

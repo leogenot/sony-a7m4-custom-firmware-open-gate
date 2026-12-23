@@ -501,7 +501,6 @@ def _elf_module(ident, json_text=b"{}"):
 
 
 @needs_cc
-@pytest.mark.xfail(strict=True, reason="defect: the FILEINFO name scan reads one byte past the buffer")
 def test_the_fileinfo_reader_survives_hostile_entries(units):
     _units(units["camera"], "list", 300000, 1)
 
