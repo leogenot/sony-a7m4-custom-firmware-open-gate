@@ -87,7 +87,8 @@ PILOT_FUSE state=ARMED|COMPLETE|TRIPPED|RETRY retry=<token or -> so=<fnv64 of th
   `PilotApi.guard->run(work, ctx)` does the same around later work (threads, callbacks).
 - **At boot**, a module whose latest record is ARMED (the camera died inside a guarded window) gets a **TRIPPED**
   record and is skipped. A module whose latest record is TRIPPED, or unreadable, stays skipped.
-- **Retry.** The picker writes a fresh random token (16 hex digits) to `state/<id>/retry`. At boot, if that token
+- **Retry.** The picker writes a fresh random token to `state/<id>/retry`: exactly 16 lowercase hex digits, no
+  line end. At boot, if that token
   differs from the `retry=` value in the latest record, the loader appends `RETRY retry=<token>` and loads the
   module. A token already recorded does nothing, so one retry can't bypass a later crash.
 - The `so=` hash is for diagnosis only.
@@ -160,7 +161,8 @@ hs10bit=on
 
 ## `loader.txt` and `update.txt`
 
-Both use `config.txt`'s `key=value` form. `loader.txt` describes the loader that ran on the last boot with this card.
+Both use `config.txt`'s `key=value` form, except that a value may be up to 127 printable ASCII characters with no
+spaces, since a sha256 or a version string doesn't fit in 31. `loader.txt` describes the loader that ran on the last boot with this card.
 It doesn't prove what is flashed now.
 
 ```text
