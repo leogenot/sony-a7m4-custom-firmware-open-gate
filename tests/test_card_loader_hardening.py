@@ -894,3 +894,61 @@ def test_the_loader_needs_little_of_its_thread_s_stack(tmp_path):
     assert len(frames) > 40 and frames.get("memory_patch_set", 0) > 0
     assert max(frames.values()) <= 4096, max(frames.items(), key=lambda kv: kv[1])
     assert sum(frames.values()) <= 16 * 1024, sum(frames.values())
+
+
+# ---- round 2: a retry token clears exactly one crash ---------------------------------------------------------------
+
+# Crashes in init only when the boot runs with EMU_CRASH=1, so one binary can be healthy or crashing.
+_MAYBE_CRASH = ('PilotStatus pilot_module_init(const PilotApi *a) {\n'
+                '    const char *crash = getenv("EMU_CRASH");\n'
+                '    if (crash && crash[0] == \'1\') _exit(7);\n'
+                '    return a->mlog->print(a->mlog, "ran");\n}\n')
+TOKEN, TOKEN2 = "0123456789abcdef", "fedcba9876543210"
+
+
+def _flaky_card(tmp_path, name="card"):
+    card = cl._card(tmp_path, name)
+    _module(tmp_path, card, "flaky.so", _MAYBE_CRASH)
+    return card
+
+
+def _boot(emu, card, crash, **env):
+    return _run(emu, {"B": card}, EMU_CRASH=1 if crash else 0, **env).returncode
+
+
+@needs_cc
+@pytest.mark.parametrize("mode", ["before", pytest.param("torn", marks=pytest.mark.xfail(
+    strict=True, reason="defect: a torn last record forgets the recorded retry token")), "after"])
+def test_a_used_retry_token_never_buys_another_crash_whatever_the_power_cut(emu, tmp_path, mode):
+    template = _flaky_card(tmp_path, "template")
+    assert _boot(emu, template, True) == 7                              # crash 1: ARMED
+    assert _boot(emu, template, True) == 0                              # TRIPPED, quarantined
+    (template / "pilot/state/flaky/retry").write_text(TOKEN)
+    assert _boot(emu, template, True) == 7                              # the retry's one run: RETRY T, ARMED T, crash
+    events = _stats(_run(emu, {"B": shutil.copytree(template, tmp_path / "count")}, EMU_CRASH=1))["events"]
+    assert events >= 2
+    for n in range(1, events + 1):
+        card = shutil.copytree(template, tmp_path / f"cut{n}")
+        assert _run(emu, {"B": card}, EMU_CRASH=1, EMU_CUT_EVENT=n, EMU_CUT_MODE=mode).returncode == CUT
+        for _ in range(2):                                              # T is spent: the module never runs again
+            assert _boot(emu, card, True) == 0, (n, (card / "pilot/state/flaky/fuse.log").read_text())
+            assert cl._results(card)["flaky"][1].startswith("reason=quarantined")
+    card = shutil.copytree(template, tmp_path / "fresh")                # a fresh token still buys exactly one run
+    assert _boot(emu, card, True) == 0
+    (card / "pilot/state/flaky/retry").write_text(TOKEN2)
+    assert [_boot(emu, card, True) for _ in range(3)] == [7, 0, 0]
+
+
+@needs_cc
+@pytest.mark.xfail(strict=True, reason="defect: a token written while the module is healthy pre-authorises a retry")
+@pytest.mark.parametrize("history", ["complete", "no_fuse_log"])
+def test_a_retry_token_written_while_healthy_does_not_buy_a_second_crash(emu, tmp_path, history):
+    card = _flaky_card(tmp_path)
+    assert _boot(emu, card, False) == 0                                 # healthy: ARMED, COMPLETE
+    if history == "no_fuse_log":
+        (card / "pilot/state/flaky/fuse.log").unlink()                  # fuse.log deleted, retry left behind
+    (card / "pilot/state/flaky/retry").write_text(TOKEN)                # retry pressed on a healthy module
+    assert _boot(emu, card, False) == 0
+    assert cl._results(card)["flaky"][0] == "loaded"
+    assert [_boot(emu, card, True) for _ in range(3)] == [7, 0, 0]      # one crash, then quarantined
+    assert cl._results(card)["flaky"][1].startswith("reason=quarantined")
