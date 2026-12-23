@@ -453,3 +453,85 @@ def test_the_disable_marker_runs_no_module_and_touches_no_guard(emu, tmp_path, m
     assert _run(emu, {"B": card}, EMU_JOURNAL=journal, EMU_CARD_DIR=card, EMU_PROBE_DIR=probe).returncode == 0
     assert _probe_verdicts(probe) == {} and not (card / "pilot/state").exists()
     assert {path for _, path in _journal(journal)} <= {"B:/pilot/log.txt", "B:/pilot/loader.txt"}
+
+
+# ---- 3 and 5: sanitizer fuzzing of the parsers, and patch_set under every protect failure ---------------------------
+
+UNITS_SRC = ROOT / "tests/native/card_loader_units.c"
+
+
+def _build_units(work, scan):
+    out = work / ("units_scan" if scan else "units")
+    sources = [s for s in cl.HOST_SRC if s != "pilot_memory.c"]          # card_loader_units.c includes it
+    cl._compile(["-std=c11", "-DPILOT_PORT_SYNC", *(["-DPILOT_PORT_META_SCAN"] if scan else []), "-O1", "-Wall",
+                 "-Wextra", "-Werror", "-Wno-unused-parameter", *SANITIZE, "-I", str(NATIVE),
+                 *[str(NATIVE / s) for s in sources], str(UNITS_SRC), "-o", str(out)])
+    return out
+
+
+@pytest.fixture(scope="module")
+def units(tmp_path_factory):
+    if not cl.CC:
+        pytest.skip("no C compiler")
+    work = tmp_path_factory.mktemp("units")
+    return {"camera": _build_units(work, scan=False), "host": _build_units(work, scan=True)}
+
+
+def _units(binary, *args):
+    done = subprocess.run([str(binary), *map(str, args)], capture_output=True, text=True, timeout=600,
+                          env={"PATH": "/usr/bin:/bin", **SAN_ENV})
+    assert done.returncode == 0 and done.stdout.startswith("ok "), (done.stdout + done.stderr)[-4000:]
+    return done.stdout
+
+
+def _elf_module(ident, json_text=b"{}"):
+    """A minimal ELF64 AArch64 shared object holding only a .pilot.meta section (docs/card-layout.md)."""
+    import struct
+    meta = struct.pack("<10sHIIII32sI", b"PILOTMETA\0", 1, 3, 1, 88, 1, ident.encode(), len(json_text)) + json_text
+    names = b"\0.shstrtab\0.pilot.meta\0"
+    meta_off = 0x40
+    names_off = meta_off + len(meta)
+    shoff = (names_off + len(names) + 7) & ~7
+    header = struct.pack("<16sHHIQQQIHHHHHH", b"\x7fELF\x02\x01\x01" + bytes(9), 3, 183, 1, 0, 0, shoff, 0, 0x40, 0,
+                         0, 0x40, 3, 1)
+    section = lambda name, kind, off, size: struct.pack("<IIQQQQIIQQ", name, kind, 0, 0, off, size, 0, 0, 1, 0)  # noqa: E731
+    body = header + meta + names
+    body += bytes(shoff - len(body))
+    return body + bytes(0x40) + section(1, 3, names_off, len(names)) + section(11, 1, meta_off, len(meta))
+
+
+@needs_cc
+@pytest.mark.xfail(strict=True, reason="defect: the FILEINFO name scan reads one byte past the buffer")
+def test_the_fileinfo_reader_survives_hostile_entries(units):
+    _units(units["camera"], "list", 300000, 1)
+
+
+@needs_cc
+@pytest.mark.parametrize("build", ["camera", "host"])
+def test_the_meta_reader_survives_mutated_module_files(emu, units, tmp_path, build):
+    seeds = []
+    for ident in ("hello", "probe"):
+        seeds.append(tmp_path / f"{ident}.so")
+        seeds[-1].write_bytes(_elf_module(ident, b'{"name":"x","options":[]}'))
+    if cl.ZIG.is_file():                                     # the real camera modules too
+        native = cl.compile_native(cl.ZIG, tmp_path / "native")
+        for name, data in native.modules.items():
+            seeds.append(tmp_path / f"zig_{name}")
+            seeds[-1].write_bytes(data)
+    for seed in seeds[:2]:                                   # the unmutated seeds pass the reader
+        meta = subprocess.run([str(emu), "--meta", str(seed), seed.stem], capture_output=True, text=True).stdout
+        assert meta.strip().endswith("result=ok"), meta
+    out = _units(units[build], "meta", 200000, 7, *seeds)
+    assert int(re.search(r"found=(\d+)", out)[1]) > 1000     # the mutations still reach the header checks
+
+
+@needs_cc
+@pytest.mark.parametrize("mode", ["fuse", "retry"])
+def test_the_guard_file_readers_survive_mutated_files(units, mode):
+    _units(units["camera"], mode, 300000, 3)
+
+
+@needs_cc
+def test_patch_set_is_all_or_nothing_under_every_protect_failure(units):
+    _units(units["camera"], "patch-exhaustive")
+    _units(units["camera"], "patch", 300000, 5)
