@@ -749,7 +749,6 @@ int main(int argc, char **argv) {
 
 
 @needs_cc
-@pytest.mark.xfail(strict=True, reason="defect: the constructor's runtime-log mkdir leaks errno to DT_INIT's caller")
 @pytest.mark.parametrize("stage", ["writable", "missing"])
 def test_the_constructor_returns_at_once_and_preserves_errno(tmp_path, stage):
     stage_root = tmp_path / "stage" if stage == "writable" else tmp_path / "no/such/dir"

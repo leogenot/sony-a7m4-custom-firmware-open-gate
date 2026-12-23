@@ -52,7 +52,7 @@
   "pilot.h": "43c4086a83a22403ff9d2e01d0965da9cb0276f2657c1aa8aeeb6cec396bcc20",
   "pilot_internal.h": "00f9dbba8601952279692a88d6c080f97e000945c6e2bf1a88b63fb5c62d3d6e",
   "pilot_port.h": "ddf2d8094ded217752fc340dea729bf71ed753d357e12d56324173142329e69b",
-  "pilot_entry.c": "4d07bcd6c348572b6e901c564121d6cd7ceac919032ed561a68ed70d56cecf9a",
+  "pilot_entry.c": "b8ed25091fbd7a9ce4188c00e81f15b0d848f9ab18a3e63dffa906378365dba4",
   "pilot_fsys.c": "663adf55c67e594194aebba756b984b16fbac4e65e4fe26a4673e5c6bbf64aa2",
   "pilot_fuse.c": "663b2a3cc97bc77a8f419ba815a58fac0bca8d4492d5233f9cb0a4e209742066",
   "pilot_meta.c": "b4179029a688730d25bc009f40c83cfcb2bbd6de7481bccbc66e1fb45e654f1f",
@@ -74,8 +74,8 @@
  },
  "loader": {
   "path": "/usr/lib/pilot.so",
-  "bytes": 32784,
-  "sha256": "07a703d8390faa94d6d3959b39a200ee88008461e8d71394f16066a6df191956"
+  "bytes": 32816,
+  "sha256": "3daa7580f873eed4bf67a0541e6d781eb3298efb6b82a1a3aa988f6c650832f0"
  },
  "modules": {
   "hello.so": {
