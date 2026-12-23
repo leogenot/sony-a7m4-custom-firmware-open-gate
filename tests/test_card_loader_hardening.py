@@ -736,6 +736,18 @@ def test_stock_appfw_already_loads_every_library_the_loader_needs(built_native):
     assert loader <= appfw, loader - appfw         # no libpthread or libdl arrives late through dlopen
 
 
+
+@pytest.mark.xfail(strict=True, reason="defect: Zig 0.15.2's __clear_cache has no dsb ish between ic ivau and isb")
+def test_the_loader_publishes_patched_code_with_the_full_cache_barrier_sequence(built_native):
+    """ARM ARM's sequence for new code: dc cvau, dsb ish, ic ivau, dsb ish, isb. Without the second dsb the isb can
+    run before the invalidate completes, and another core (or this one) may still fetch the old instruction."""
+    capstone = pytest.importorskip("capstone")
+    text = _elf(built_native.loader).get_section_by_name(".text")
+    disasm = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)
+    barriers = [f"{i.mnemonic} {i.op_str.split(',')[0]}".strip()
+                for i in disasm.disasm(text.data(), text["sh_addr"]) if i.mnemonic in ("dc", "ic", "dsb", "isb")]
+    assert barriers == ["dc cvau", "dsb ish", "ic ivau", "dsb ish", "isb"], barriers
+
 # ---- 6: the constructor the island's dlopen runs ---------------------------------------------------------------------
 
 _CTOR_DRIVER = r'''
