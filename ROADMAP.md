@@ -1,5 +1,9 @@
 # Roadmap
 
+> [!IMPORTANT]
+> **Closed.** This project has stopped and none of the steps below will be built. Use
+> [Erlla's firmware](https://github.com/Erlla/sony-a7m4-custom-firmware) instead (see the [README](README.md)).
+
 Where this repository is going: Erlla's A7 IV features as card modules on stock firmware 6.02 (see the
 [README](README.md)). Each step is tested on a camera before the next one starts. [FEATURES.md](FEATURES.md) has the
 status of every feature.
