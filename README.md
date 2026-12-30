@@ -1,5 +1,15 @@
 # Sony A7 IV card modules on stock firmware 6.02
 
+> [!IMPORTANT]
+> **This project has stopped.** Use [Erlla's firmware](https://github.com/Erlla/sony-a7m4-custom-firmware) instead. I now
+> contribute there directly, for example
+> [Shutter Angle with exact exposure](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/130) and
+> [Waveform Position, Size and Smoothing](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/129). Report issues and suggest
+> features on [Erlla's repository](https://github.com/Erlla/sony-a7m4-custom-firmware/issues).
+>
+> This repository stays online for reference only and will not be updated. The card loader and feature picker were
+> never tested on a camera.
+
 Erlla's custom features for the Sony A7 IV (ILCE-7M4), rebuilt as **card modules** that run on Sony's stock firmware
 6.02.
 
@@ -12,8 +22,8 @@ All of Erlla's methods, tools and documentation are here unchanged; this page, [
 [ROADMAP.md](ROADMAP.md) are the only additions.
 
 > [!CAUTION]
-> **Work in progress. Nothing on this layout has been tested on a camera yet.** There is no download. Don't flash
-> anything from this repository unless you can recover the camera over USB (see [Safety](#safety)).
+> **Stopped before any camera test. Nothing on this layout has been tested on a camera.** There is no download.
+> Don't flash anything from this repository unless you can recover the camera over USB (see [Safety](#safety)).
 
 [Features](FEATURES.md) · [Roadmap](ROADMAP.md) · [Feature picker](#feature-picker) · [Safety](#safety) · [Credits and licences](#credits-and-licences) ·
 [Older flashed builds](#older-flashed-builds) · [Disclaimer](#disclaimer-and-limitation-of-liability)

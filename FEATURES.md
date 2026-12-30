@@ -1,5 +1,8 @@
 # Features
 
+> [!IMPORTANT]
+> **This project has stopped.** For these features, use [Erlla's firmware](https://github.com/Erlla/sony-a7m4-custom-firmware) (see the [README](README.md)).
+
 Each of [Erlla's methods](README.en.md#2-modification-methods), and whether it can become a card module on stock
 firmware 6.02. Nothing here has been tested as a card module on a camera yet. The [roadmap](ROADMAP.md) gives the
 order.
