@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **This project has stopped.** Use [Erlla's firmware](https://github.com/Erlla/sony-a7m4-custom-firmware) instead. I now
 > contribute there directly, for example
-> [Shutter Angle with exact exposure](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/130) and
+> [Shutter Angle with exact exposure](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/130), [BIG6 Menu](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/132) and
 > [Waveform Position, Size and Smoothing](https://github.com/Erlla/sony-a7m4-custom-firmware/pull/129). Report issues and suggest
 > features on [Erlla's repository](https://github.com/Erlla/sony-a7m4-custom-firmware/issues).
 >
